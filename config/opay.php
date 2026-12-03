@@ -51,4 +51,17 @@ return [
         'enabled' => (bool) env('OPAY_KAFKA_FORWARD_ENABLED', true),
         'topic' => \App\Enums\KafkaTopics::OPAY_KAFKA_TOPIC,
     ],
+
+    'tn_polling' => [
+        'enabled' => (bool) env('OPAY_TN_POLLING_ENABLED', true),
+        'base_interval_seconds' => (int) env('OPAY_TN_POLL_INTERVAL_SECONDS', 5),
+        'min_interval_seconds' => (int) env('OPAY_TN_POLL_MIN_INTERVAL_SECONDS', 5),
+        'max_interval_seconds' => (int) env('OPAY_TN_POLL_MAX_INTERVAL_SECONDS', 300),
+        'recovery_clean_cycles' => (int) env('OPAY_TN_POLL_RECOVERY_CYCLES', 20),
+        'floor_decay_seconds' => (int) env('OPAY_TN_POLL_FLOOR_DECAY_SECONDS', 3600),
+        'midnight_grace_minutes' => (int) env('OPAY_TN_POLL_MIDNIGHT_GRACE_MINUTES', 15),
+        'max_requests_per_cycle' => (int) env('OPAY_TN_POLL_MAX_REQUESTS_PER_CYCLE', 50),
+        'page_size' => (int) env('OPAY_TN_POLL_PAGE_SIZE', 100),
+        'timezone' => env('OPAY_TN_POLL_TIMEZONE', 'Africa/Lagos'),
+    ],
 ];

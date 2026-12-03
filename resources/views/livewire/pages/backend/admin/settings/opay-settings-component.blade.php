@@ -352,6 +352,194 @@
         </div>
     </div>
 
+    {{-- ── Smart TN Transaction Poller & Synced POS Terminals ──────────────── --}}
+    <div class="card shadow-none border mt-4">
+        <div class="card-header bg-body-tertiary py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h5 class="mb-0">
+                    <i class="fa fa-sync-alt me-2 text-primary"></i>Smart TN Transaction Poller &amp; Synced POS Terminals
+                </h5>
+                <span class="text-muted small">
+                    POS terminals (TN, SN, Merchant ID &amp; Assigned User) are managed in <strong>PSGeneralDrugCentreKafka</strong> and synced automatically via Kafka.
+                </span>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="form-check form-switch mb-0 me-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="opayTnPollingSwitch" wire:model="tn_polling_enabled" @disabled(!$canEditOpay)>
+                    <label class="form-check-label small fw-bold" for="opayTnPollingSwitch">TN Polling {{ $tn_polling_enabled ? 'ON' : 'OFF' }}</label>
+                </div>
+                @if($canEditOpay)
+                    <button type="button" wire:click="pollTnNow" class="btn btn-sm btn-outline-primary" @disabled(!$isConfigured)>
+                        <i wire:loading.remove wire:target="pollTnNow" class="fa fa-play me-1"></i>
+                        <span wire:loading wire:target="pollTnNow" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                        Poll Now
+                    </button>
+                    <button type="button" wire:click="resetPollingInterval" class="btn btn-sm btn-outline-secondary">
+                        Reset Interval (5s)
+                    </button>
+                @endif
+            </div>
+        </div>
+        <div class="card-body border-bottom bg-body-tertiary bg-opacity-50 py-3">
+            <div class="row g-3 small">
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">Active Poll Interval</div>
+                    <div class="fw-bold fs-6">
+                        {{ $poll_interval_seconds }}s
+                        @if($poll_interval_seconds > 5)
+                            <span class="badge bg-warning text-dark ms-1">Auto-adjusted</span>
+                        @else
+                            <span class="badge bg-success ms-1">Base</span>
+                        @endif
+                    </div>
+                </div>
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">Learned Safe Floor</div>
+                    <div class="fw-bold fs-6">{{ $poll_safe_floor_seconds }}s</div>
+                </div>
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">Clean Cycle Streak</div>
+                    <div class="fw-bold fs-6">{{ $poll_consecutive_successes }}</div>
+                </div>
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">Rate-Limit Hits</div>
+                    <div class="fw-bold fs-6">{{ $poll_rate_limit_hits }}</div>
+                </div>
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">New Tx Today</div>
+                    <div class="fw-bold fs-6 text-success">{{ $todayNewCount }}</div>
+                </div>
+                <div class="col-md-2 col-6">
+                    <div class="text-muted">Daemon Command</div>
+                    <div class="font-monospace">opay:poll-tn-transactions</div>
+                </div>
+            </div>
+            @if($poll_auto_adjusted_reason)
+                <div class="mt-2 small text-muted">
+                    <strong>Auto-Tuning Log:</strong> {{ $poll_auto_adjusted_reason }}
+                    @if($poll_last_rate_limited_at)
+                        <span class="ms-1">(Last rate-limit: {{ $poll_last_rate_limited_at }})</span>
+                    @endif
+                </div>
+            @endif
+        </div>
+        <div class="table-responsive">
+            <table class="table align-middle mb-0 small">
+                <thead class="bg-body-tertiary">
+                    <tr>
+                        <th>Terminal</th>
+                        <th>Merchant ID</th>
+                        <th>POS SN</th>
+                        <th>OPay TN</th>
+                        <th>Assigned User</th>
+                        <th>Status</th>
+                        <th>Last Poll</th>
+                        <th>Last New Tx</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($posTerminals as $pos)
+                        <tr wire:key="opay-pos-mirror-{{ $pos->id }}">
+                            <td class="fw-semibold">{{ $pos->name }}</td>
+                            <td class="font-monospace">{{ $pos->merchant_id }}</td>
+                            <td class="font-monospace">{{ $pos->sn }}</td>
+                            <td class="font-monospace">{{ $pos->tn }}</td>
+                            <td>{{ $pos->user_name ?: ($pos->local_user_id ? 'User #' . $pos->local_user_id : '—') }}</td>
+                            <td>
+                                @if($pos->status)
+                                    <span class="badge bg-success">Enabled</span>
+                                @else
+                                    <span class="badge bg-secondary">Disabled</span>
+                                @endif
+                            </td>
+                            <td>
+                                @if($pos->last_polled_at)
+                                    <div>{{ $pos->last_polled_at->format('Y-m-d H:i:s') }}</div>
+                                    @if($pos->last_poll_status === 'ok')
+                                        <span class="badge bg-success">OK</span>
+                                    @elseif($pos->last_poll_status === 'rate_limited')
+                                        <span class="badge bg-warning text-dark" title="{{ $pos->last_poll_error }}">Rate Limited</span>
+                                    @elseif($pos->last_poll_status)
+                                        <span class="badge bg-danger" title="{{ $pos->last_poll_error }}">Error</span>
+                                    @endif
+                                @else
+                                    <span class="text-muted">Never</span>
+                                @endif
+                            </td>
+                            <td>{{ $pos->last_new_transaction_at?->format('Y-m-d H:i:s') ?? '—' }}</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="8" class="text-center text-muted py-4">
+                                No POS terminals synced yet. Create POS terminals in <strong>PSGeneralDrugCentreKafka → Settings → OPay POS Terminals</strong>.
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {{-- ── Recent Polled TN Transactions ───────────────────────────────────── --}}
+    <div class="card shadow-none border mt-4">
+        <div class="card-header bg-body-tertiary py-3 d-flex justify-content-between align-items-center">
+            <h5 class="mb-0"><i class="fa fa-receipt me-2 text-success"></i>Recent Polled TN Transactions</h5>
+            <span class="text-muted small">Latest 10 records discovered via <code>queryTransactionRecords</code></span>
+        </div>
+        <div class="table-responsive">
+            <table class="table align-middle mb-0 small">
+                <thead class="bg-body-tertiary">
+                    <tr>
+                        <th>Discovered At</th>
+                        <th>Pay No</th>
+                        <th>POS SN / TN</th>
+                        <th>Assigned User</th>
+                        <th>Amount</th>
+                        <th>Sender</th>
+                        <th>Kafka Forward</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($recentTnTransactions as $tx)
+                        <tr wire:key="opay-tn-tx-{{ $tx->id }}">
+                            <td>{{ $tx->created_at?->format('Y-m-d H:i:s') }}</td>
+                            <td class="font-monospace">{{ $tx->pay_no }}</td>
+                            <td class="font-monospace">{{ $tx->sn }} / {{ $tx->tn }}</td>
+                            <td>{{ $tx->user_name ?: ($tx->local_user_id ? 'User #' . $tx->local_user_id : '—') }}</td>
+                            <td class="fw-semibold">{{ $tx->currency }} {{ $tx->amount }}</td>
+                            <td>{{ $tx->sender_name ?: '—' }} @if($tx->sender_bank) ({{ $tx->sender_bank }}) @endif</td>
+                            <td class="text-nowrap">
+                                @if($tx->kafka_status === 'sent')
+                                    <span class="badge bg-success">Sent</span>
+                                @elseif($tx->kafka_status === 'failed')
+                                    <span class="badge bg-danger" title="{{ $tx->kafka_error }}">Failed</span>
+                                @else
+                                    <span class="badge bg-secondary">Pending</span>
+                                @endif
+                                @if($canEditOpay)
+                                    <button
+                                        type="button"
+                                        wire:click="resendTnTransactionToKafka({{ $tx->id }})"
+                                        class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1"
+                                        title="Resend this transaction to PSGeneralDrugCentreKafka via Kafka"
+                                    >
+                                        <i class="fa fa-redo"></i>
+                                    </button>
+                                @endif
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="7" class="text-center text-muted py-4">
+                                No TN transactions polled yet.
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     {{-- ── Recent Incoming OPay Webhooks ──────────────────────────────────── --}}
     <div class="card shadow-none border mt-4">
         <div class="card-header bg-body-tertiary py-3 d-flex justify-content-between align-items-center">

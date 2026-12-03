@@ -3,10 +3,14 @@
 namespace App\Livewire\Backend\Admin\Settings;
 
 use App\Classes\PermissionAttribute;
+use App\Models\OpayPosTerminal;
 use App\Models\OpaySetting;
+use App\Models\OpayTnTransaction;
 use App\Models\OpayWebhookLog;
 use App\Services\Opay\OpayClient;
 use App\Services\Opay\OpayRsaCrypto;
+use App\Services\Opay\OpayTnPollingService;
+use App\Services\Opay\OpayTnTransactionKafkaPublisher;
 use App\Services\Opay\OpayWebhookKafkaPublisher;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
@@ -25,6 +29,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class OpaySettingsComponent extends Component
 {
     public bool $is_enabled = false;
+    public bool $tn_polling_enabled = true;
+    public int $poll_interval_seconds = 5;
+    public int $poll_safe_floor_seconds = 5;
+    public int $poll_consecutive_successes = 0;
+    public int $poll_rate_limit_hits = 0;
+    public ?string $poll_last_rate_limited_at = null;
+    public ?string $poll_auto_adjusted_reason = null;
+
     public string $environment = 'live';
     public string $base_url = 'https://payapi.opayweb.com';
     public string $api_version = 'V1.0.1';
@@ -79,11 +91,26 @@ class OpaySettingsComponent extends Component
             ? OpayWebhookLog::query()->latest()->limit(10)->get()
             : collect();
 
+        $posTerminals = Schema::hasTable('opay_pos_terminals')
+            ? OpayPosTerminal::query()->orderByDesc('status')->orderBy('name')->get()
+            : collect();
+
+        $recentTnTransactions = Schema::hasTable('opay_tn_transactions')
+            ? OpayTnTransaction::query()->latest()->limit(10)->get()
+            : collect();
+
+        $todayNewCount = Schema::hasTable('opay_tn_transactions')
+            ? OpayTnTransaction::query()->whereDate('created_at', today())->count()
+            : 0;
+
         $settings = OpaySetting::current();
 
         return view('livewire.pages.backend.admin.settings.opay-settings-component', [
             'isConfigured' => $settings->isConfigured(),
             'recentWebhooks' => $recentWebhooks,
+            'posTerminals' => $posTerminals,
+            'recentTnTransactions' => $recentTnTransactions,
+            'todayNewCount' => $todayNewCount,
             'defaultWebhookUrl' => OpaySetting::defaultWebhookUrl(),
         ]);
     }
@@ -149,6 +176,7 @@ class OpaySettingsComponent extends Component
         $setting = OpaySetting::query()->orderBy('id')->first() ?? new OpaySetting();
 
         $setting->is_enabled = $this->is_enabled;
+        $setting->tn_polling_enabled = $this->tn_polling_enabled;
         $setting->environment = $this->environment;
         $setting->base_url = $this->base_url ?: 'https://payapi.opayweb.com';
         $setting->api_version = $this->api_version ?: 'V1.0.1';
@@ -430,6 +458,64 @@ class OpaySettingsComponent extends Component
         );
     }
 
+    public function resetPollingInterval(): void
+    {
+        $this->authorizeUpdate();
+
+        $base = max(5, (int) config('opay.tn_polling.base_interval_seconds', 5));
+        $setting = OpaySetting::query()->orderBy('id')->first();
+        if ($setting) {
+            $setting->forceFill([
+                'poll_interval_seconds' => $base,
+                'poll_safe_floor_seconds' => $base,
+                'poll_consecutive_successes' => 0,
+                'poll_auto_adjusted_reason' => "Manually reset to {$base}s.",
+            ])->save();
+            $this->loadFromSettings($setting->fresh());
+        }
+
+        $this->alert('success', "Polling interval reset to {$base}s.");
+    }
+
+    public function pollTnNow(): void
+    {
+        $this->authorizeUpdate();
+
+        $result = app(OpayTnPollingService::class)->pollCycle();
+        $this->loadFromSettings(OpaySetting::current());
+
+        if ($result['skipped']) {
+            $this->alert('warning', $result['reason'] ?? 'TN polling skipped.');
+            return;
+        }
+
+        $this->alert(
+            $result['rate_limited'] ? 'warning' : 'success',
+            sprintf(
+                'Polled %d terminal(s): %d new transaction(s), %d sent to Kafka. Current interval: %ds.',
+                $result['terminals_polled'],
+                $result['new_transactions'],
+                $result['kafka_published'],
+                $result['interval_seconds'],
+            )
+        );
+    }
+
+    public function resendTnTransactionToKafka(int $txId): void
+    {
+        $this->authorizeUpdate();
+
+        $tx = OpayTnTransaction::findOrFail($txId);
+        $sent = app(OpayTnTransactionKafkaPublisher::class)->publish($tx);
+
+        $this->alert(
+            $sent ? 'success' : 'error',
+            $sent
+                ? "Transaction {$tx->pay_no} sent to Kafka successfully."
+                : "Failed to send transaction {$tx->pay_no} to Kafka."
+        );
+    }
+
     public function appendDetectedServerIp(): void
     {
         if (! filled($this->detected_server_ip) || filter_var($this->detected_server_ip, FILTER_VALIDATE_IP) === false) {
@@ -446,6 +532,13 @@ class OpaySettingsComponent extends Component
     private function loadFromSettings(OpaySetting $setting): void
     {
         $this->is_enabled = (bool) $setting->is_enabled;
+        $this->tn_polling_enabled = (bool) ($setting->tn_polling_enabled ?? true);
+        $this->poll_interval_seconds = (int) ($setting->poll_interval_seconds ?: config('opay.tn_polling.base_interval_seconds', 5));
+        $this->poll_safe_floor_seconds = (int) ($setting->poll_safe_floor_seconds ?: config('opay.tn_polling.base_interval_seconds', 5));
+        $this->poll_consecutive_successes = (int) ($setting->poll_consecutive_successes ?? 0);
+        $this->poll_rate_limit_hits = (int) ($setting->poll_rate_limit_hits ?? 0);
+        $this->poll_last_rate_limited_at = $setting->poll_last_rate_limited_at?->format('Y-m-d H:i:s');
+        $this->poll_auto_adjusted_reason = $setting->poll_auto_adjusted_reason;
         $this->environment = (string) ($setting->environment ?: 'live');
         $this->base_url = (string) ($setting->base_url ?: 'https://payapi.opayweb.com');
         $this->api_version = (string) ($setting->api_version ?: 'V1.0.1');

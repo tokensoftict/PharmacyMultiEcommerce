@@ -12,3 +12,7 @@ Schedule::command("push-notifications:prune --days=21")->dailyAt('02:00')->witho
 // Campaign: Check for abandoned carts every 15 minutes
 Schedule::command("campaigns:check-cart-abandonment")->everyFifteenMinutes()->withoutOverlapping();
 
+// OPay TN Transactions: daily reconciliation (midnight cut-over & end-of-day catch-up)
+Schedule::command("opay:reconcile-tn-transactions --days=2")->dailyAt('00:10')->withoutOverlapping();
+Schedule::command("opay:reconcile-tn-transactions --days=1")->dailyAt('23:50')->withoutOverlapping();
+

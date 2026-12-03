@@ -19,6 +19,13 @@ class OpaySetting extends Model
 
     protected $fillable = [
         'is_enabled',
+        'tn_polling_enabled',
+        'poll_interval_seconds',
+        'poll_safe_floor_seconds',
+        'poll_consecutive_successes',
+        'poll_rate_limit_hits',
+        'poll_last_rate_limited_at',
+        'poll_auto_adjusted_reason',
         'environment',
         'base_url',
         'api_version',
@@ -47,6 +54,12 @@ class OpaySetting extends Model
     {
         return [
             'is_enabled' => 'boolean',
+            'tn_polling_enabled' => 'boolean',
+            'poll_interval_seconds' => 'integer',
+            'poll_safe_floor_seconds' => 'integer',
+            'poll_consecutive_successes' => 'integer',
+            'poll_rate_limit_hits' => 'integer',
+            'poll_last_rate_limited_at' => 'datetime',
             'client_auth_key' => 'encrypted',
             'merchant_private_key' => 'encrypted',
             'key_bits' => 'integer',

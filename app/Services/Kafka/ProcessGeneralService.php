@@ -11,6 +11,7 @@ use App\Models\LocalCustomer;
 use App\Models\Manufacturer;
 use App\Models\MemberGroup;
 use App\Models\NewStockArrival;
+use App\Models\OpayPosTerminal;
 use App\Models\Productcategory;
 use App\Models\Productgroup;
 use App\Models\Stock;
@@ -91,6 +92,10 @@ class ProcessGeneralService
                 break;
             case KafkaAction::DELETE_CUSTOMER_GROUP:
                 self::deleteCustomerGroup($data);
+                break;
+            case KafkaAction::CREATE_OPAY_POS:
+            case KafkaAction::UPDATE_OPAY_POS:
+                self::syncOpayPos($data);
                 break;
         }
 
@@ -527,6 +532,23 @@ class ProcessGeneralService
                 'department' => $department,
                 'status' => $data['status'],
                 'usergroup_id' => $data['usergroup_id'] ?? null
+            ]
+        );
+    }
+
+    public static function syncOpayPos(array $data): OpayPosTerminal
+    {
+        return OpayPosTerminal::updateOrCreate(
+            ['local_id' => (int) $data['local_id']],
+            [
+                'name' => (string) $data['name'],
+                'merchant_id' => (string) $data['merchant_id'],
+                'sn' => (string) $data['sn'],
+                'tn' => (string) $data['tn'],
+                'status' => (bool) ($data['status'] ?? true),
+                'local_user_id' => isset($data['local_user_id']) ? (int) $data['local_user_id'] : null,
+                'user_name' => $data['user_name'] ?? null,
+                'notes' => $data['notes'] ?? null,
             ]
         );
     }

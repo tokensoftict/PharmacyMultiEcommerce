@@ -6,6 +6,8 @@ use App\Events\Opay\OpayWebhookReceived;
 use App\Listeners\Opay\ForwardOpayWebhookToKafkaListener;
 use App\Services\Opay\OpayClient;
 use App\Services\Opay\OpayRsaCrypto;
+use App\Services\Opay\OpayTnPollingService;
+use App\Services\Opay\OpayTnTransactionKafkaPublisher;
 use App\Services\Opay\OpayWebhookKafkaPublisher;
 use App\Services\Campaign\CampaignConditionsService;
 use App\Services\Campaign\CampaignDeliveryService;
@@ -49,8 +51,15 @@ class AppServiceProvider extends ServiceProvider
         // OPay Offline API services
         $this->app->singleton(OpayRsaCrypto::class);
         $this->app->singleton(OpayWebhookKafkaPublisher::class);
+        $this->app->singleton(OpayTnTransactionKafkaPublisher::class);
         $this->app->bind(OpayClient::class, function ($app) {
             return new OpayClient($app->make(OpayRsaCrypto::class));
+        });
+        $this->app->bind(OpayTnPollingService::class, function ($app) {
+            return new OpayTnPollingService(
+                $app->make(OpayClient::class),
+                $app->make(OpayTnTransactionKafkaPublisher::class),
+            );
         });
     }
 

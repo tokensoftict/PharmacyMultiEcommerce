@@ -111,6 +111,8 @@ class OpayClient
         if (! $httpResponse->successful() && ($json['code'] ?? null) !== '00000') {
             $opayCode = isset($json['code']) ? (string) $json['code'] : (string) $httpResponse->status();
             $opayMessage = isset($json['message']) ? (string) $json['message'] : $httpResponse->body();
+            $retryAfterHeader = $httpResponse->header('Retry-After');
+            $retryAfterSeconds = is_numeric($retryAfterHeader) ? max(1, (int) $retryAfterHeader) : null;
 
             throw new OpayApiException(
                 "OPay HTTP {$httpResponse->status()} [{$opayCode}]: {$opayMessage}",
@@ -118,6 +120,7 @@ class OpayClient
                 opayMessage: $opayMessage,
                 rawResponse: $json,
                 code: $httpResponse->status(),
+                retryAfterSeconds: $retryAfterSeconds,
             );
         }
 
@@ -162,6 +165,87 @@ class OpayClient
     public function queryOrderDetail(array $params): array
     {
         return $this->post('/openApi/order/queryOrderDetail', $params);
+    }
+
+    /**
+     * Query the dedicated TN bound to a POS serial number (`POST /openApi/tn/queryBySn`).
+     */
+    public function queryTnBySn(
+        string $sn,
+        ?string $merchantId = null,
+        ?string $headMerchantId = null,
+        bool $ignoreEnabledFlag = false,
+    ): array {
+        $settings = $this->getSettings();
+        $resolvedHead = $headMerchantId ?: $settings->head_merchant_id;
+        $resolvedMerchant = $merchantId ?: $settings->merchant_id;
+
+        if (! filled($resolvedHead) || ! filled($resolvedMerchant)) {
+            throw new OpayException('Head Merchant ID and Merchant ID are required to query TN by SN.');
+        }
+
+        return $this->post(
+            endpoint: '/openApi/tn/queryBySn',
+            payload: [
+                'headMerchantId' => (string) $resolvedHead,
+                'merchantId' => (string) $resolvedMerchant,
+                'sn' => $sn,
+            ],
+            ignoreEnabledFlag: $ignoreEnabledFlag,
+        );
+    }
+
+    /**
+     * Query successful TN transaction records (`POST /openApi/tn/queryTransactionRecords`).
+     *
+     * @param  string  $startTime  Nigeria date in `yyyyMMdd` format
+     * @param  string  $endTime    Nigeria date in `yyyyMMdd` format (max 7 days span)
+     */
+    public function queryTnTransactionRecords(
+        string $tn,
+        string $sn,
+        string $startTime,
+        string $endTime,
+        ?string $merchantId = null,
+        ?string $headMerchantId = null,
+        int $pageNum = 1,
+        int $pageSize = 100,
+        ?string $payNo = null,
+        bool $ignoreEnabledFlag = false,
+    ): array {
+        $settings = $this->getSettings();
+        $resolvedHead = $headMerchantId ?: $settings->head_merchant_id;
+        $resolvedMerchant = $merchantId ?: $settings->merchant_id;
+
+        if (! filled($resolvedHead)) {
+            throw new OpayException('Head Merchant ID is required in OPay Authentication Settings to query TN transaction records.');
+        }
+
+        if (! filled($resolvedMerchant)) {
+            throw new OpayException('Merchant ID is required to query TN transaction records.');
+        }
+
+        $payload = [
+            'headMerchantId' => (string) $resolvedHead,
+            'merchantId' => (string) $resolvedMerchant,
+            'tn' => $tn,
+            'sn' => $sn,
+            'startTime' => $startTime,
+            'endTime' => $endTime,
+            'status' => 'SUCCESS',
+            'pageNum' => max(1, $pageNum),
+            'pageSize' => max(1, min(100, $pageSize)),
+        ];
+
+        if (filled($payNo)) {
+            $payload['payNo'] = $payNo;
+        }
+
+        return $this->post(
+            endpoint: '/openApi/tn/queryTransactionRecords',
+            payload: $payload,
+            ignoreEnabledFlag: $ignoreEnabledFlag,
+        );
     }
 
     /**

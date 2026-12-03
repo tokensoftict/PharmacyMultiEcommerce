@@ -37,6 +37,9 @@ class OpayIntegrationTest extends TestCase
         $this->artisan('migrate', [
             '--path' => 'database/migrations/2026_11_24_131500_add_kafka_tracking_to_opay_webhook_logs_table.php',
         ]);
+        $this->artisan('migrate', [
+            '--path' => 'database/migrations/2026_12_03_180000_create_opay_pos_and_tn_tables.php',
+        ]);
 
         config(['cache.default' => 'array']);
         $this->crypto = app(OpayRsaCrypto::class);
