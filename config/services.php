@@ -38,6 +38,7 @@ return [
     'invoice_validation' => [
         'enabled' => env('INVOICE_VALIDATION_TUNNEL_ENABLED', true),
         'url' => env('INVOICE_VALIDATION_TUNNEL_URL', 'https://validation.generaldrugcentre.com/api/invoice/validate'),
+        'purchase_summary_url' => env('INVOICE_PURCHASE_SUMMARY_URL', 'https://validation.generaldrugcentre.com/api/v1/customer/purchase-summary'),
         'api_key' => env('INVOICE_VALIDATION_TUNNEL_API_KEY'),
         'timeout' => (int) env('INVOICE_VALIDATION_TUNNEL_TIMEOUT', 8),
         'connect_timeout' => (int) env('INVOICE_VALIDATION_TUNNEL_CONNECT_TIMEOUT', 3),

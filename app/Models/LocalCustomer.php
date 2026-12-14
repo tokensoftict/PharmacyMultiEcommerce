@@ -52,7 +52,12 @@ class LocalCustomer extends Model
      */
     public static function linkUserWithLocalData(self $model): void
     {
-        $superMarketUsers = SupermarketUser::where('phone', $model->phone)->get();
+        $phone = trim((string) $model->phone_number);
+        if ($phone === '') {
+            return;
+        }
+
+        $superMarketUsers = SupermarketUser::where('phone', $phone)->get();
         if ($superMarketUsers->count() > 0) {
             foreach ($superMarketUsers as $superMarketUser) {
                 $superMarketUser->local_customer_id = $model->id;
@@ -61,7 +66,7 @@ class LocalCustomer extends Model
         }
 
 
-        $wholesalesUsers = WholesalesUser::where('phone', $model->phone)->get();
+        $wholesalesUsers = WholesalesUser::where('phone', $phone)->get();
         if ($wholesalesUsers->count() > 0) {
             foreach ($wholesalesUsers as $wholesalesUser) {
                 $wholesalesUser->local_customer_id = $model->id;

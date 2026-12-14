@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Api\Checkout;
 use App\Classes\ApplicationEnvironment;
 use App\Http\Controllers\ApiController;
 use App\Models\Coupon;
+use App\Models\Order;
 use App\Models\VoucherCode;
+use App\Services\LocalSystem\CustomerPurchaseSummaryClient;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response as ResponseAlias;
@@ -166,28 +169,10 @@ class ApplyCouponCodeController extends ApiController
 
         // Total Orders Sum Condition Validation (OrderBased Coupon / Voucher)
         if ($discount->coupon_type === 'OrderBased') {
-            $orderFrom = $discount->order_valid_from;
-            $orderTo = $discount->order_valid_to;
+            $orderBasedError = $this->validateOrderBasedEligibility($discount, $discountType, $checkoutUser);
 
-            $fromDate = \Carbon\Carbon::parse($orderFrom)->startOfDay();
-            $toDate = \Carbon\Carbon::parse($orderTo)->endOfDay();
-
-            $customerOrdersSum = \App\Models\Order::query()
-                ->where('customer_type', get_class($checkoutUser))
-                ->where('customer_id', $checkoutUser->id)
-                ->where('app_id', ApplicationEnvironment::$id)
-                ->where(function ($query) use ($fromDate, $toDate) {
-                    $query->whereBetween('created_at', [$fromDate, $toDate])
-                        ->orWhereBetween('order_date', [$fromDate, $toDate]);
-                })
-                ->whereIn('status_id', [status('Dispatched'), status('Complete')])
-                ->sum('total');
-
-            if ($customerOrdersSum < $discount->minimum_amount) {
-                return $this->sendErrorResponse(
-                    'To apply this ' . strtolower($discountType) . ', your total order purchases between ' . $fromDate->format('Y-m-d') . ' and ' . $toDate->format('Y-m-d') . ' must be at least ' . money($discount->minimum_amount) . '. Your total order purchases so far is ' . money($customerOrdersSum) . '.',
-                    ResponseAlias::HTTP_UNPROCESSABLE_ENTITY
-                );
+            if ($orderBasedError !== null) {
+                return $this->sendErrorResponse($orderBasedError, ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
             }
         }
 
@@ -223,6 +208,180 @@ class ApplyCouponCodeController extends ApiController
         $checkoutUser->saveCouponData($order_total);
 
         return $this->sendSuccessMessageResponse("Code has been applied successfully!!..");
+    }
+
+    /**
+     * OrderBased discounts require the customer to have spent at least `minimum_amount`
+     * between `order_valid_from` and `order_valid_to`.
+     *
+     * The spend comes from the local system (PSGDC) via the Cloudflare tunnel, because it
+     * holds both in-store invoices and online orders. If the tunnel is unavailable we fall
+     * back to the customer's online orders in mystore.
+     *
+     * @return string|null Error message, or null when the customer is eligible.
+     */
+    private function validateOrderBasedEligibility($discount, string $discountType, $checkoutUser): ?string
+    {
+        $label = strtolower($discountType);
+
+        if (empty($discount->order_valid_from) || empty($discount->order_valid_to)) {
+            return "This {$label} is not configured correctly. Please contact support.";
+        }
+
+        $fromDate = Carbon::parse($discount->order_valid_from)->startOfDay();
+        $toDate = Carbon::parse($discount->order_valid_to)->endOfDay();
+
+        if ($fromDate->gt($toDate)) {
+            return "This {$label} is not configured correctly. Please contact support.";
+        }
+
+        $minimum = (float) $discount->minimum_amount;
+        if ($minimum <= 0) {
+            return null;
+        }
+
+        $spent = app(CustomerPurchaseSummaryClient::class)
+            ->getTotal($checkoutUser, $fromDate, $toDate, $this->localSystemDepartments());
+
+        if ($spent === null) {
+            $spent = $this->localOrdersTotal($checkoutUser, $fromDate, $toDate);
+        }
+
+        $soFar = now()->gt($toDate) ? 'in that period was' : 'so far is';
+
+        if ($spent >= $minimum) {
+            if ($discountType === 'Coupon') {
+                $higherTier = $this->findMatchingOrderBasedCoupon($discount, $checkoutUser, $spent, $minimum);
+
+                if ($higherTier) {
+                    return "Your total order purchases between {$fromDate->format('Y-m-d')} and "
+                        . "{$toDate->format('Y-m-d')} {$soFar} " . money($spent)
+                        . ", which exceeds the tier for this coupon. Please use coupon "
+                        . $this->formatCouponSuggestion($higherTier) . ' instead.';
+                }
+            }
+
+            return null;
+        }
+
+        $message = "To apply this {$label}, your total order purchases between {$fromDate->format('Y-m-d')} and "
+            . "{$toDate->format('Y-m-d')} must be at least " . money($minimum)
+            . ". Your total order purchases {$soFar} " . money($spent) . '.';
+
+        if ($discountType === 'Coupon') {
+            $eligibleCoupon = $this->findMatchingOrderBasedCoupon($discount, $checkoutUser, $spent);
+
+            if ($eligibleCoupon) {
+                $message .= ' Please use coupon ' . $this->formatCouponSuggestion($eligibleCoupon) . ' instead.';
+            }
+        }
+
+        return $message;
+    }
+
+    /**
+     * Find the highest-tier active OrderBased coupon (same purchase window and
+     * customer profile) that the customer's spend qualifies for.
+     *
+     * When `$strictlyAboveMinimum` is provided, only coupons with a higher
+     * `minimum_amount` than the attempted coupon are considered.
+     */
+    private function findMatchingOrderBasedCoupon(
+        $currentCoupon,
+        $checkoutUser,
+        float $spent,
+        ?float $strictlyAboveMinimum = null
+    ): ?Coupon {
+        $today = now()->toDateString();
+        $orderFrom = Carbon::parse($currentCoupon->order_valid_from)->toDateString();
+        $orderTo = Carbon::parse($currentCoupon->order_valid_to)->toDateString();
+        $userType = $checkoutUser->customer_type_id ?? null;
+        $userGroup = $checkoutUser->customer_group_id ?? null;
+
+        $candidates = Coupon::query()
+            ->where('app_id', ApplicationEnvironment::$id)
+            ->where('coupon_type', 'OrderBased')
+            ->where('id', '!=', $currentCoupon->id)
+            ->where('status_id', '!=', status('Pending'))
+            ->whereDate('valid_from', '<=', $today)
+            ->whereDate('valid_to', '>=', $today)
+            ->whereDate('order_valid_from', $orderFrom)
+            ->whereDate('order_valid_to', $orderTo)
+            ->where('minimum_amount', '>', 0)
+            ->where('minimum_amount', '<=', $spent)
+            ->when($strictlyAboveMinimum !== null, fn ($q) => $q->where('minimum_amount', '>', $strictlyAboveMinimum))
+            ->where(function ($q) use ($userType) {
+                $q->whereNull('customer_type_id');
+                if ($userType !== null) {
+                    $q->orWhere('customer_type_id', $userType);
+                }
+            })
+            ->where(function ($q) use ($userGroup) {
+                $q->whereNull('customer_group_id');
+                if ($userGroup !== null) {
+                    $q->orWhere('customer_group_id', $userGroup);
+                }
+            })
+            ->where(function ($q) use ($checkoutUser) {
+                $q->whereNull('customer_type_id')
+                    ->orWhereNull('users_id')
+                    ->orWhere('users_id', $checkoutUser->id);
+            })
+            ->orderByDesc('minimum_amount')
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if ($candidate->noofuse > 0) {
+                $usedCount = $candidate->couponUsageHistories()
+                    ->where('user_type_id', $checkoutUser->id)
+                    ->where('user_type_type', get_class($checkoutUser))
+                    ->count();
+
+                if ($usedCount >= $candidate->noofuse) {
+                    continue;
+                }
+            }
+
+            return $candidate;
+        }
+
+        return null;
+    }
+
+    private function formatCouponSuggestion(Coupon $coupon): string
+    {
+        $label = trim((string) $coupon->name) !== ''
+            ? "{$coupon->code} - {$coupon->name}"
+            : $coupon->code;
+
+        return "{$label} (" . money($coupon->minimum_amount) . '+)';
+    }
+
+    /**
+     * Local system departments that belong to the current app.
+     *
+     * @return string[]
+     */
+    private function localSystemDepartments(): array
+    {
+        return ApplicationEnvironment::$stock_model_string == 'supermarkets_stock_prices'
+            ? ['retail']
+            : ['wholesales', 'bulksales'];
+    }
+
+    /**
+     * Fallback when the local system cannot be reached: the customer's completed
+     * online orders in mystore (does not include in-store purchases).
+     */
+    private function localOrdersTotal($checkoutUser, Carbon $fromDate, Carbon $toDate): float
+    {
+        return (float) Order::query()
+            ->where('customer_type', get_class($checkoutUser))
+            ->where('customer_id', $checkoutUser->id)
+            ->where('app_id', ApplicationEnvironment::$id)
+            ->whereIn('status_id', [status('Dispatched'), status('Complete')])
+            ->whereRaw('COALESCE(order_date, created_at) BETWEEN ? AND ?', [$fromDate, $toDate])
+            ->sum('total');
     }
 
 }

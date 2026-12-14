@@ -17,6 +17,34 @@ use Illuminate\Support\Facades\Log;
 trait ApplicationUserCheckoutTrait
 {
     /**
+     * The customer's id in the local system (PSGDC `customers.id`).
+     *
+     * `local_customer_id` is mystore's own `local_customers.id`; the PSGDC id is
+     * stored on that record as `local_id`.
+     */
+    public function localSystemCustomerId(): ?int
+    {
+        $localId = $this->localCustomer->local_id ?? null;
+
+        if (empty($localId)) {
+            $localId = $this->customer_local_id ?? null;
+        }
+
+        return empty($localId) ? null : (int) $localId;
+    }
+
+    /**
+     * Phone number used to find the customer in the local system when the id is unknown.
+     */
+    public function localSystemPhoneNumber(): ?string
+    {
+        $phone = $this->phone ?? ($this->user->phone ?? null);
+        $phone = trim((string) $phone);
+
+        return $phone === '' ? null : $phone;
+    }
+
+    /**
      * Validate the cart. Tries the local Cloudflare tunnel service first; if it is
      * unavailable (or returns an unusable response) falls back to the local check.
      *
@@ -74,7 +102,7 @@ trait ApplicationUserCheckoutTrait
 
         $payload = [
             'department' => ApplicationEnvironment::$stock_model_string == 'supermarkets_stock_prices' ? 'retail' : 'wholesales',
-            'customer_id' => $this->local_customer_id ?? null,
+            'customer_id' => $this->localSystemCustomerId(),
             'check_purchase_limit' => true,
             'items' => $items,
         ];
