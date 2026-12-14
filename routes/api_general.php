@@ -36,6 +36,7 @@ Route::prefix("stock")->namespace("Stock")->group(function () {
     Route::get("/offer", ["as" => "stock.offer", "uses" => "SpecialOfferStockController"]);
     Route::get("/new-arrivals", ["as" => "stock.new-arrivals", "uses" => "NewArrivalsStockController"]);
     Route::get("/special-offers", ["as" => "stock.special-offers", "uses" => "SpecialOfferStockController"]);
+    Route::get("/december-promo", ["as" => "stock.december-promo", "uses" => "DecemberPromoStockController"]);
     Route::get("/{classification}/by_classification", ["as" => "stock.by_classification", "uses" => "StockByProductClassificationController"]);
     Route::get("/{productcategory}/by_productcategory", ["as" => "stock.by_productcategory", "uses" => "StockByProductCategoriesController"]);
     Route::get("/{manufacturer}/by_manufacturer", ["as" => "stock.by_manufacturer", "uses" => "StockByProductManufacturerController"]);

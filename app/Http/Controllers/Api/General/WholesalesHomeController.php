@@ -96,6 +96,20 @@ class WholesalesHomeController extends ApiController
             $data[] = $oneData;
         }
 
+        $decemberPromo = [
+            "component" => "Horizontal_List",
+            "type" => "decemberPromo",
+            "id" => "december-promo",
+            "limit" => 15,
+            "label" => "🔥DECEMBER PROMO 🎉💥",
+            "seeAll" => "stock/december-promo",
+        ];
+        $decemberPromoData = HomePageApiParser::parseProductType($decemberPromo);
+        if ($decemberPromoData->count() > 0) {
+            $insertAt = $NewArrivalData->count() > 0 ? 3 : 2;
+            array_splice($data, $insertAt, 0, [array_merge($decemberPromo, ["data" => $decemberPromoData])]);
+        }
+
         $activePromos = \App\Models\Promotion::where('status_id', status('Approved'))
             ->where('app_id', 5) // Wholesales
             ->where('from_date', '<=', now())

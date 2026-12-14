@@ -31,6 +31,7 @@ class HomePageApiParser
             "lowestClassificationsRetail" => self::lowestClassificationsRetail(),
             "ImageSlider" => self::ImageSlider(),
             "specialOffers" => self::getSpecialOffers($product['limit']),
+            "decemberPromo" => self::getDecemberPromo($product['limit'] ?? 15),
             "topSellingProduct" =>self::topSellingProduct($product['limit']),
             default => []
         };
@@ -102,6 +103,23 @@ class HomePageApiParser
             Stock::query()->whereHas(ApplicationEnvironment::$stock_model_string, function ($query) {
                 $query->where('special_offer', 1);
             })->limit($limit)->get()
+        );
+    }
+
+    public static function getDecemberPromo(int $limit = 15): AnonymousResourceCollection
+    {
+        $table = ApplicationEnvironment::$stock_model_string;
+
+        return StockListResource::collection(
+            Stock::query()
+                ->with([$table])
+                ->join($table, "{$table}.stock_id", '=', 'stocks.id')
+                ->whereIn('stocks.local_stock_id', DecemberPromoStocks::LOCAL_IDS)
+                ->where("{$table}.quantity", '>', 0)
+                ->orderByDesc("{$table}.quantity")
+                ->limit($limit)
+                ->select('stocks.*')
+                ->get()
         );
     }
 

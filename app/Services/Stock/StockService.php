@@ -3,6 +3,7 @@
 namespace App\Services\Stock;
 
 use App\Classes\ApplicationEnvironment;
+use App\Classes\DecemberPromoStocks;
 use App\Http\Resources\Api\Stock\StockListResource;
 use App\Models\Classification;
 use App\Models\Manufacturer;
@@ -114,6 +115,21 @@ class StockService
             ->orderBy("price")
             ->paginate(config("app.PAGINATE_NUMBER"));
 
+    }
+
+    public final function getDecemberPromo(?string $search = null, ?string $sort = null): LengthAwarePaginator
+    {
+        return ApplicationEnvironment::$stock_model::query()->with('stock')
+            ->where('quantity', '>', 0)
+            ->whereHas('stock', function ($sq) use ($search) {
+                $sq->whereIn('local_stock_id', DecemberPromoStocks::LOCAL_IDS);
+                if ($search) {
+                    $this->applySearch($sq, $search);
+                }
+            })
+            ->when($sort, fn($q) => $this->applySort($q, $sort, 'price_table'))
+            ->orderByDesc('quantity')
+            ->paginate(config("app.PAGINATE_NUMBER"));
     }
 
 
