@@ -123,6 +123,7 @@ class CouponDatatable extends ExportDataTableComponent
             'order_valid_from' => ['label' => 'Order Valid From', 'type' => 'datepicker'],
             'order_valid_to' => ['label' => 'Order Valid To', 'type' => 'datepicker'],
             'noofuse' => ['label' => 'Number of Usage', 'type' => 'number'],
+            'max_overall_usage' => ['label' => 'Maximum Overall Usage (Optional)', 'type' => 'number'],
             'type' => [
                 'label' => 'Discount Type',
                 'type' => 'select',
@@ -164,6 +165,7 @@ class CouponDatatable extends ExportDataTableComponent
             'valid_from' => 'required',
             'valid_to' => 'required',
             'noofuse' => 'required',
+            'max_overall_usage' => 'nullable|integer|min:1',
             'type' => 'required',
             'domain' => 'required',
             'type_value' => 'required',

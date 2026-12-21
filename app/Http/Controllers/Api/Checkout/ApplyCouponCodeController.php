@@ -159,6 +159,14 @@ class ApplyCouponCodeController extends ApiController
                 }
             }
 
+            if (!empty($discount->max_overall_usage) && $discount->max_overall_usage > 0) {
+                $overallCount = $discount->couponUsageHistories()->count();
+
+                if ($overallCount >= $discount->max_overall_usage) {
+                    return $this->sendErrorResponse('This coupon has reached its maximum overall usage limit.', ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
+                }
+            }
+
             $count = $discount->couponUsageHistories()->where('user_type_id', $checkoutUser->id)->where('user_type_type', get_class($checkoutUser))->count();
 
             if ($count > 0 and $count >= $discount->noofuse) {
@@ -331,6 +339,12 @@ class ApplyCouponCodeController extends ApiController
             ->get();
 
         foreach ($candidates as $candidate) {
+            if (!empty($candidate->max_overall_usage) && $candidate->max_overall_usage > 0) {
+                if ($candidate->couponUsageHistories()->count() >= $candidate->max_overall_usage) {
+                    continue;
+                }
+            }
+
             if ($candidate->noofuse > 0) {
                 $usedCount = $candidate->couponUsageHistories()
                     ->where('user_type_id', $checkoutUser->id)

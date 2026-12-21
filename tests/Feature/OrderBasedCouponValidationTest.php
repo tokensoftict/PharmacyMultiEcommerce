@@ -69,6 +69,7 @@ class OrderBasedCouponValidationTest extends TestCase
             $table->date('order_valid_from')->nullable();
             $table->date('order_valid_to')->nullable();
             $table->integer('noofuse')->default(0);
+            $table->unsignedInteger('max_overall_usage')->nullable();
             $table->string('type')->default('Fixed');
             $table->decimal('type_value', 15, 2)->default(0);
             $table->decimal('minimum_amount', 15, 2)->default(0);
@@ -439,5 +440,64 @@ class OrderBasedCouponValidationTest extends TestCase
         // Vouchers never trigger coupon auto-tiering
         DB::table('coupons')->where('id', 3)->update(['status_id' => 3]);
         $this->assertNull($this->invokeValidation($tier2, 'Voucher', $user));
+    }
+
+    public function test_skips_candidate_coupon_that_reached_max_overall_usage(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-20 12:00:00'));
+
+        Http::fake([
+            '*' => Http::response([
+                'status' => true,
+                'found' => true,
+                'data' => ['total' => 600000],
+            ], 200),
+        ]);
+
+        $user = $this->fakeUser(10);
+
+        DB::table('coupons')->insert([
+            [
+                'id' => 1,
+                'name' => 'Tier 2',
+                'code' => 'TIER200',
+                'coupon_type' => 'OrderBased',
+                'valid_from' => '2026-11-01',
+                'valid_to' => '2026-11-30',
+                'order_valid_from' => '2026-11-01',
+                'order_valid_to' => '2026-11-30',
+                'minimum_amount' => 200000,
+                'app_id' => 5,
+                'status_id' => 3,
+                'noofuse' => 0,
+                'max_overall_usage' => null,
+            ],
+            [
+                'id' => 2,
+                'name' => 'Capped VIP',
+                'code' => 'VIP500',
+                'coupon_type' => 'OrderBased',
+                'valid_from' => '2026-11-01',
+                'valid_to' => '2026-11-30',
+                'order_valid_from' => '2026-11-01',
+                'order_valid_to' => '2026-11-30',
+                'minimum_amount' => 500000,
+                'app_id' => 5,
+                'status_id' => 3,
+                'noofuse' => 5,
+                'max_overall_usage' => 2,
+            ],
+        ]);
+
+        // Two different customers already used VIP500
+        DB::table('coupon_usage_histories')->insert([
+            ['coupon_id' => 2, 'user_type_id' => 99, 'user_type_type' => get_class($user)],
+            ['coupon_id' => 2, 'user_type_id' => 100, 'user_type_type' => get_class($user)],
+        ]);
+
+        $tier2 = DB::table('coupons')->where('id', 1)->first();
+
+        // VIP500 reached its overall cap (2), so TIER200 remains eligible
+        $this->assertNull($this->invokeValidation($tier2, 'Coupon', $user));
     }
 }

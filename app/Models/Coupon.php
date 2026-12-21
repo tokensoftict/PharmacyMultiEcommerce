@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property Carbon $valid_from
  * @property Carbon $valid_to
  * @property int $noofuse
+ * @property int|null $max_overall_usage
  * @property string $type
  * @property float $type_value
  * @property int|null $app_id
@@ -48,6 +49,7 @@ class Coupon extends Model
 		'order_valid_from' => 'datetime',
 		'order_valid_to' => 'datetime',
 		'noofuse' => 'int',
+		'max_overall_usage' => 'int',
 		'type_value' => 'float',
 		'app_id' => 'int',
 		'users_id' => 'int',
@@ -66,6 +68,7 @@ class Coupon extends Model
 		'order_valid_from',
 		'order_valid_to',
 		'noofuse',
+		'max_overall_usage',
 		'type',
 		'type_value',
 		'app_id',
