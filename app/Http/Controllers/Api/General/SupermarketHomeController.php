@@ -120,7 +120,7 @@ class SupermarketHomeController extends ApiController
             "type" => "decemberPromo",
             "id" => "december-promo",
             "limit" => 15,
-            "label" => "🔥DECEMBER PROMO 🎉💥",
+            "label" => "🔥CHRISTMAS PROMO 🎉💥",
             "seeAll" => "stock/december-promo",
         ];
         $decemberPromoData = HomePageApiParser::parseProductType($decemberPromo);
