@@ -16,3 +16,6 @@ Schedule::command("campaigns:check-cart-abandonment")->everyFifteenMinutes()->wi
 Schedule::command("opay:reconcile-tn-transactions --days=2")->dailyAt('00:10')->withoutOverlapping();
 Schedule::command("opay:reconcile-tn-transactions --days=1")->dailyAt('23:50')->withoutOverlapping();
 
+// Reconcile stocks missing images in mystore by requesting PSGDC to re-upload & sync them
+Schedule::command("stock:reconcile-images")->everyFifteenMinutes()->withoutOverlapping();
+

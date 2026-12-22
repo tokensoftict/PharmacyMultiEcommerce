@@ -231,14 +231,22 @@ class ProcessStockService
                     'media_id' => $media->id,
                 ]);
 
-                //Log::info("Image synchronized for stock locally media ID: $media->id");
+                // Refresh search index so search results show the synced image
+                try {
+                    if (method_exists($stock, 'searchable')) {
+                        $stock->load('stock_media.media');
+                        $stock->searchable();
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("Failed to refresh search index after image sync for stock {$localStockId}: " . $e->getMessage());
+                }
             }
             catch (\Exception $e) {
-            //Log::error("Error synchronizing image for stock {$localStockId}: " . $e->getMessage());
+                Log::error("Error synchronizing image for stock {$localStockId}: " . $e->getMessage());
             }
         }
         else {
-        //Log::warning("Stock not found for image synchronization: {$localStockId}");
+            Log::warning("Stock not found for image synchronization: {$localStockId}");
         }
     }
 }
