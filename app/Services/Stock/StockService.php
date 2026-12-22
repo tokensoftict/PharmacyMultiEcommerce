@@ -122,7 +122,7 @@ class StockService
         return ApplicationEnvironment::$stock_model::query()->with('stock')
             ->where('quantity', '>', 0)
             ->whereHas('stock', function ($sq) use ($search) {
-                $sq->whereIn('local_stock_id', DecemberPromoStocks::LOCAL_IDS);
+                $sq->whereIn('local_stock_id', DecemberPromoStocks::localIdsForCurrentApp());
                 if ($search) {
                     $this->applySearch($sq, $search);
                 }

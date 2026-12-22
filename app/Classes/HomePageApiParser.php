@@ -114,7 +114,7 @@ class HomePageApiParser
             Stock::query()
                 ->with([$table])
                 ->join($table, "{$table}.stock_id", '=', 'stocks.id')
-                ->whereIn('stocks.local_stock_id', DecemberPromoStocks::LOCAL_IDS)
+                ->whereIn('stocks.local_stock_id', DecemberPromoStocks::localIdsForCurrentApp())
                 ->where("{$table}.quantity", '>', 0)
                 ->orderByDesc("{$table}.quantity")
                 ->limit($limit)
