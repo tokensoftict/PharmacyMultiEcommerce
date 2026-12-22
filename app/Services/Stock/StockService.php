@@ -119,16 +119,18 @@ class StockService
 
     public final function getDecemberPromo(?string $search = null, ?string $sort = null): LengthAwarePaginator
     {
-        return ApplicationEnvironment::$stock_model::query()->with('stock')
-            ->where('quantity', '>', 0)
-            ->whereHas('stock', function ($sq) use ($search) {
-                $sq->whereIn('local_stock_id', DecemberPromoStocks::localIdsForCurrentApp());
-                if ($search) {
-                    $this->applySearch($sq, $search);
-                }
-            })
-            ->when($sort, fn($q) => $this->applySort($q, $sort, 'price_table'))
-            ->orderByDesc('quantity')
+        $priceTable = ApplicationEnvironment::$stock_model_string;
+        $ids = array_values(array_unique(array_map('intval', DecemberPromoStocks::localIdsForCurrentApp())));
+
+        return ApplicationEnvironment::$stock_model::query()
+            ->with('stock')
+            ->join('stocks', 'stocks.id', '=', "{$priceTable}.stock_id")
+            ->where("{$priceTable}.quantity", '>', 0)
+            ->whereIn('stocks.local_stock_id', $ids)
+            ->when($search, fn($q) => $this->applySearch($q, $search))
+            ->when($sort, fn($q) => $this->applySort($q, $sort, 'joined'))
+            ->when(!$sort && !empty($ids), fn($q) => $q->orderByRaw('FIELD(stocks.local_stock_id, ' . implode(',', $ids) . ')'))
+            ->select("{$priceTable}.*")
             ->paginate(config("app.PAGINATE_NUMBER"));
     }
 
