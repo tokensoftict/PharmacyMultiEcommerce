@@ -125,8 +125,7 @@ class SupermarketHomeController extends ApiController
         ];
         $decemberPromoData = HomePageApiParser::parseProductType($decemberPromo);
         if ($decemberPromoData->count() > 0) {
-            $insertAt = $NewArrivalData->count() > 0 ? 3 : 2;
-            array_splice($data, $insertAt, 0, [array_merge($decemberPromo, ["data" => $decemberPromoData])]);
+            array_unshift($data, array_merge($decemberPromo, ["data" => $decemberPromoData]));
         }
 
         $activePromos = \App\Models\Promotion::where('status_id', status('Approved'))
