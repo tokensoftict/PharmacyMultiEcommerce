@@ -25,6 +25,11 @@ class ApplyCouponCodeController extends ApiController
             return $this->sendErrorResponse("Application user error, Please restart the application to complete your checkout", ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+
+        if(strtolower($request->get('code')) == "gdcxmas") {
+            return $this->sendErrorResponse('This coupon has reached its maximum overall usage limit.', ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         $userGroup = $checkoutUser->customer_group_id;
         $userType = $checkoutUser->customer_type_id;
         $cartTotal = $checkoutUser->calculateShoppingCartTotal();
