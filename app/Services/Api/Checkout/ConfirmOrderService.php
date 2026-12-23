@@ -2,12 +2,15 @@
 
 namespace App\Services\Api\Checkout;
 
+use App\Models\Coupon;
 use App\Models\PaymentMethod;
 use App\Models\SalesRepresentative;
 use App\Models\SupermarketAdmin;
 use App\Models\SupermarketUser;
+use App\Models\VoucherCode;
 use App\Models\WholesalesAdmin;
 use App\Models\WholesalesUser;
+use Carbon\Carbon;
 
 class ConfirmOrderService
 {
@@ -129,16 +132,27 @@ class ConfirmOrderService
         //lets check if user has a coupon in its profile already applied
         if(!empty($this->checkoutUser->coupon_data) and $this->checkoutUser->coupon_data != "{}") {
             $coupon = $this->checkoutUser->coupon_data;
-            $couponAmount = (float) ($coupon['amount'] ?? 0);
-            if ($couponAmount < 0 && ($this->totalToPay + $couponAmount) < 0) {
-                $couponAmount = -max(0.0, (float) $this->totalToPay);
-                $coupon['amount'] = $couponAmount;
-                $coupon['amount_formatted'] = money($couponAmount);
+
+            $couponError = $this->validateAppliedDiscount($coupon);
+            if ($couponError !== null) {
+                if ($returnOnerror) {
+                    return [
+                        'status' => false,
+                        'message' => $couponError,
+                    ];
+                }
+            } else {
+                $couponAmount = (float) ($coupon['amount'] ?? 0);
+                if ($couponAmount < 0 && ($this->totalToPay + $couponAmount) < 0) {
+                    $couponAmount = -max(0.0, (float) $this->totalToPay);
+                    $coupon['amount'] = $couponAmount;
+                    $coupon['amount_formatted'] = money($couponAmount);
+                }
+                $this->totalToPay = max(0.0, $this->totalToPay + $couponAmount);
+                unset($coupon['id']); // remove the id because i dont want the mobile app to make this a check box
+                $coupon['hasCoupon'] = true;
+                $this->paymentAnalysisList[] = $coupon;
             }
-            $this->totalToPay = max(0.0, $this->totalToPay + $couponAmount);
-            unset($coupon['id']); // remove the id because i dont want the mobile app to make this a check box
-            $coupon['hasCoupon'] = true;
-            $this->paymentAnalysisList[] = $coupon;
         }
 
         $this->totalToPay = max(0.0, (float) $this->totalToPay);
@@ -205,5 +219,68 @@ class ConfirmOrderService
         }
 
         $this->totalToPay += $items['total'];
+    }
+
+    /**
+     * Re-validate an already-applied coupon/voucher before confirming or submitting the order
+     * so limits (especially max_overall_usage and noofuse) cannot be bypassed between Apply and Submit.
+     */
+    private function validateAppliedDiscount(array $couponData): ?string
+    {
+        $discountId = $couponData['discount_id'] ?? $couponData['id'] ?? null;
+        $discountType = $couponData['discount_type'] ?? null;
+
+        if (empty($discountId) || empty($discountType)) {
+            return null;
+        }
+
+        $today = now()->startOfDay();
+
+        if ($discountType === 'Coupon') {
+            $coupon = Coupon::find($discountId);
+            if (!$coupon || $coupon->status_id == status('Pending')) {
+                return 'The applied coupon is no longer valid. Please remove the coupon to continue.';
+            }
+
+            if ($coupon->valid_from && $today->lt(Carbon::parse($coupon->valid_from)->startOfDay())) {
+                return 'The applied coupon is not yet active. Please remove the coupon to continue.';
+            }
+
+            if ($coupon->valid_to && $today->gt(Carbon::parse($coupon->valid_to)->startOfDay())) {
+                return 'The applied coupon has expired. Please remove the coupon to continue.';
+            }
+
+            if (!empty($coupon->max_overall_usage) && $coupon->max_overall_usage > 0) {
+                if ($coupon->couponUsageHistories()->count() >= $coupon->max_overall_usage) {
+                    return 'This coupon has reached its maximum overall usage limit. Please remove the coupon to continue.';
+                }
+            }
+
+            if (!empty($coupon->noofuse) && $coupon->noofuse > 0 && isset($this->checkoutUser->id)) {
+                $userUsageCount = $coupon->couponUsageHistories()
+                    ->where('user_type_id', $this->checkoutUser->id)
+                    ->where('user_type_type', get_class($this->checkoutUser))
+                    ->count();
+
+                if ($userUsageCount >= $coupon->noofuse) {
+                    return 'You have reached the maximum usage allowed for this coupon. Please remove the coupon to continue.';
+                }
+            }
+        } elseif ($discountType === 'Voucher') {
+            $voucher = VoucherCode::find($discountId);
+            if (!$voucher || $voucher->status_id == status('Pending') || $voucher->usage_status !== 'NOT-USED') {
+                return 'The applied voucher is no longer valid or has already been used. Please remove the voucher to continue.';
+            }
+
+            if ($voucher->valid_from && $today->lt(Carbon::parse($voucher->valid_from)->startOfDay())) {
+                return 'The applied voucher is not yet active. Please remove the voucher to continue.';
+            }
+
+            if ($voucher->valid_to && $today->gt(Carbon::parse($voucher->valid_to)->startOfDay())) {
+                return 'The applied voucher has expired. Please remove the voucher to continue.';
+            }
+        }
+
+        return null;
     }
 }

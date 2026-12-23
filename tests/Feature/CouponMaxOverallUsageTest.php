@@ -228,4 +228,62 @@ class CouponMaxOverallUsageTest extends TestCase
         $this->assertSame(200, $response->getStatusCode(), json_encode($response->getData(true)));
         $this->assertNotEmpty($checkoutUser->fresh()->coupon_data);
     }
+
+    public function test_confirm_order_rejects_already_applied_coupon_when_max_overall_usage_is_reached(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-23 13:00:00'));
+
+        $coupon = Coupon::create([
+            'name' => 'Capped Promo',
+            'code' => 'CAP2',
+            'coupon_type' => 'OrderBased',
+            'valid_from' => '2026-12-01',
+            'valid_to' => '2026-12-31',
+            'noofuse' => 5,
+            'max_overall_usage' => 2,
+            'type' => 'Fixed',
+            'type_value' => 1000,
+            'minimum_amount' => 0,
+            'app_id' => 5,
+            'status_id' => 2,
+        ]);
+
+        // Two other customers reached the cap AFTER this customer had already applied the coupon
+        DB::table('coupon_usage_histories')->insert([
+            ['coupon_id' => $coupon->id, 'user_type_id' => 99, 'user_type_type' => WholesalesUser::class],
+            ['coupon_id' => $coupon->id, 'user_type_id' => 100, 'user_type_type' => WholesalesUser::class],
+        ]);
+
+        $fakeCheckoutUser = new class($coupon->id) {
+            public int $id = 10;
+            public array $cart = [1 => ['quantity' => 1]];
+            public array $coupon_data;
+
+            public function __construct(int $couponId)
+            {
+                $this->coupon_data = [
+                    'id' => $couponId,
+                    'discount_id' => $couponId,
+                    'discount_type' => 'Coupon',
+                    'name' => 'Capped Promo[CAP2] 1,000.00',
+                    'amount' => -1000.0,
+                ];
+            }
+
+            public function validateInventory(): array { return ['status' => true]; }
+            public function calculateShoppingCartTotal(): int { return 5000; }
+            public function getUserCheckoutSubTotal(int $s): array { return ['status' => true, 'items' => [['name' => 'Sub Total', 'amount' => 5000]], 'total' => 5000]; }
+            public function getUserCheckDeliveryTotal(): array { return ['status' => true, 'items' => [['name' => 'Pickup', 'amount' => 0]], 'total' => 0]; }
+            public function getUserCheckOutOrderTotal(int $s): array { return ['status' => true, 'items' => [], 'total' => 0]; }
+            public function getCheckoutPaymentMethod(): int { return 1; }
+        };
+
+        $service = new \App\Services\Api\Checkout\ConfirmOrderService();
+        $service->checkoutUser = $fakeCheckoutUser;
+
+        $result = $service->confirmOrderReturnAnalysis();
+
+        $this->assertFalse($result['status']);
+        $this->assertStringContainsString('maximum overall usage limit', $result['message']);
+    }
 }

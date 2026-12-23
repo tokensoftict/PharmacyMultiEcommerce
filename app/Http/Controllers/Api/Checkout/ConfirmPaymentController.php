@@ -61,23 +61,27 @@ class ConfirmPaymentController extends ApiController
         }
 
         //payment was found to be successful, lets create order
-        return DB::transaction(function() use ($request, $checkoutUser) {
-            $order = $this->createOrderService->create([
-                'comment' => $request->get('comment', " "),
-                'address_id' => $checkoutUser->getCheckoutDeliveryMethod()['deliveryMethod'],
-                'payment_method_id' => $checkoutUser->getCheckoutPaymentMethod(),
-            ]);
+        try {
+            return DB::transaction(function() use ($request, $checkoutUser) {
+                $order = $this->createOrderService->create([
+                    'comment' => $request->get('comment', " "),
+                    'address_id' => $checkoutUser->getCheckoutDeliveryMethod()['deliveryMethod'],
+                    'payment_method_id' => $checkoutUser->getCheckoutPaymentMethod(),
+                ]);
 
-            $order = $this->createOrderProductService->create($order);
-            $order = $this->createOrderTotalService->create($order);
-            $checkoutUser->prepareUserAccountForNewOrder();
+                $order = $this->createOrderProductService->create($order);
+                $order = $this->createOrderTotalService->create($order);
+                $checkoutUser->prepareUserAccountForNewOrder();
 
-            $this->createOrderService->processOrder($order);
+                $this->createOrderService->processOrder($order);
 
-            return $this->showOne(
-                $order
-            );
-        });
+                return $this->showOne(
+                    $order
+                );
+            });
+        } catch (\DomainException $e) {
+            return $this->sendErrorResponse($e->getMessage(), ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
 
 

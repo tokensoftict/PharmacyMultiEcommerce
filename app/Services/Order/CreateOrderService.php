@@ -113,8 +113,30 @@ class CreateOrderService
             }
             if (isset($couponData['discount_id']) || isset($couponData['id'])) {
                 $couponId = $couponData['discount_id'] ?? $couponData['id'];
-                $coupon = \App\Models\Coupon::find($couponId);
+                // Row-level lock inside the order DB transaction prevents concurrent submissions from exceeding limits
+                $coupon = \App\Models\Coupon::whereKey($couponId)->lockForUpdate()->first();
                 if ($coupon) {
+                    if ($coupon->status_id == status('Pending')) {
+                        throw new \DomainException('The applied coupon is no longer valid. Please remove the coupon to continue.');
+                    }
+
+                    if (!empty($coupon->max_overall_usage) && $coupon->max_overall_usage > 0) {
+                        $overallCount = $coupon->couponUsageHistories()->count();
+                        if ($overallCount >= $coupon->max_overall_usage) {
+                            throw new \DomainException('This coupon has reached its maximum overall usage limit. Please remove the coupon to continue.');
+                        }
+                    }
+
+                    if (!empty($coupon->noofuse) && $coupon->noofuse > 0) {
+                        $userUsageCount = $coupon->couponUsageHistories()
+                            ->where('user_type_type', $attributes['customer_type'])
+                            ->where('user_type_id', $attributes['customer_id'])
+                            ->count();
+                        if ($userUsageCount >= $coupon->noofuse) {
+                            throw new \DomainException('You have reached the maximum usage allowed for this coupon. Please remove the coupon to continue.');
+                        }
+                    }
+
                     \App\Models\CouponUsageHistory::create([
                         'code' => $coupon->code,
                         'use_date' => now(),
@@ -134,8 +156,11 @@ class CreateOrderService
             }
             if (isset($voucherData['discount_id']) || isset($voucherData['id'])) {
                 $voucherId = $voucherData['discount_id'] ?? $voucherData['id'];
-                $voucher = \App\Models\VoucherCode::find($voucherId);
+                $voucher = \App\Models\VoucherCode::whereKey($voucherId)->lockForUpdate()->first();
                 if ($voucher) {
+                    if ($voucher->usage_status !== 'NOT-USED') {
+                        throw new \DomainException('The applied voucher has already been used. Please remove the voucher to continue.');
+                    }
                     $voucher->usage_status = 'USED';
                     $voucher->save();
                 }
