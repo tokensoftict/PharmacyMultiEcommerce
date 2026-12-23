@@ -13,6 +13,7 @@ use App\Models\Productcategory;
 use App\Models\PromotionItem;
 use App\Models\Stock;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Cache;
 
 class StockService
 {
@@ -21,13 +22,15 @@ class StockService
      */
     public final function getBestSellers(?string $search = null, ?string $sort = null): LengthAwarePaginator
     {
-        $bestSellingProduct = OrderProduct::query()->select("stock_id")
-            ->where('app_id', ApplicationEnvironment::$model_id)
-            ->groupBy('stock_id')
-            ->orderByRaw('COUNT(*) DESC')
-            ->limit(60)
-            ->pluck("stock_id")
-            ->toArray();
+        $bestSellingProduct = Cache::remember('bestseller_stock_ids:' . ApplicationEnvironment::$model_id, 1800, function () {
+            return OrderProduct::query()->select("stock_id")
+                ->where('app_id', ApplicationEnvironment::$model_id)
+                ->groupBy('stock_id')
+                ->orderByRaw('COUNT(*) DESC')
+                ->limit(60)
+                ->pluck("stock_id")
+                ->toArray();
+        });
 
         $builder = Stock::query()->whereIn("id", $bestSellingProduct);
         $this->applySearch($builder, $search);

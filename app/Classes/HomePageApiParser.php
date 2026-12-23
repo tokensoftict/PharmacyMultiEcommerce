@@ -10,6 +10,7 @@ use App\Models\NewStockArrival;
 use App\Models\OrderProduct;
 use App\Models\Stock;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class HomePageApiParser
@@ -265,17 +266,20 @@ class HomePageApiParser
      */
     public static function topSellingProduct(int $limit =25) : AnonymousResourceCollection
     {
-      $bestSellingProduct = OrderProduct::query()->select("stock_id")
-           ->where('app_id', ApplicationEnvironment::$model_id)
-           ->groupBy('stock_id')
-           ->orderByRaw('COUNT(*) DESC')
-           ->limit($limit)
-           ->pluck("stock_id")
-           ->toArray();
+        $cacheKey = 'top_selling_stock_ids:' . ApplicationEnvironment::$model_id . ':' . $limit;
+        $bestSellingProduct = Cache::remember($cacheKey, 1800, function () use ($limit) {
+            return OrderProduct::query()->select("stock_id")
+                ->where('app_id', ApplicationEnvironment::$model_id)
+                ->groupBy('stock_id')
+                ->orderByRaw('COUNT(*) DESC')
+                ->limit($limit)
+                ->pluck("stock_id")
+                ->toArray();
+        });
 
-       return StockListResource::collection(
-           Stock::query()->whereIn("id", $bestSellingProduct)->get()
-       );
+        return StockListResource::collection(
+            Stock::query()->whereIn("id", $bestSellingProduct)->get()
+        );
 
     }
 }

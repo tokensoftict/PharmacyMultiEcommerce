@@ -7,10 +7,23 @@ use App\Http\Controllers\ApiController;
 use App\Http\Resources\Api\General\GeneralResource;
 use App\Models\Manufacturer;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 
 class SupermarketHomeController extends ApiController
 {
     public function __invoke()
+    {
+        $ttl = (int) env('HOME_API_CACHE_TTL', 300);
+
+        if ($ttl > 0) {
+            $payload = Cache::remember('home_api:supermarket', $ttl, fn () => $this->sendSuccessResponse($this->buildHomeData())->getData(true)['data']);
+            return $this->sendSuccessResponse($payload);
+        }
+
+        return $this->sendSuccessResponse($this->buildHomeData());
+    }
+
+    private function buildHomeData(): array
     {
         $data = [];
         $components = [
@@ -170,6 +183,6 @@ class SupermarketHomeController extends ApiController
             ]);
         }
 
-        return $this->sendSuccessResponse(array_merge($promos ?? [], $data));
+        return array_merge($promos ?? [], $data);
     }
 }

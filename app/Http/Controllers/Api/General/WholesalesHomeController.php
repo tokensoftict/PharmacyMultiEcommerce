@@ -8,10 +8,23 @@ use App\Http\Resources\Api\General\GeneralResource;
 use App\Models\Manufacturer;
 use App\Models\NewStockArrival;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 
 class WholesalesHomeController extends ApiController
 {
     public function __invoke()
+    {
+        $ttl = (int) env('HOME_API_CACHE_TTL', 300);
+
+        if ($ttl > 0) {
+            $payload = Cache::remember('home_api:wholesales', $ttl, fn () => $this->sendSuccessResponse($this->buildHomeData())->getData(true)['data']);
+            return $this->sendSuccessResponse($payload);
+        }
+
+        return $this->sendSuccessResponse($this->buildHomeData());
+    }
+
+    private function buildHomeData(): array
     {
         $data = [];
         $components = [
@@ -152,6 +165,6 @@ class WholesalesHomeController extends ApiController
             ]);
         }
 
-        return $this->sendSuccessResponse(array_merge($promos ?? [], $data));
+        return array_merge($promos ?? [], $data);
     }
 }
