@@ -121,45 +121,7 @@ class EditOrderProduct extends Component
                     $orderTotal->save();
                 }
 
-                // Re-validate discounts based on new subtotal
-                $discounts = $this->order->order_total_orders()
-                    ->whereNotNull('discount_id')
-                    ->get();
-
-                foreach ($discounts as $discountRow) {
-                    $isValid = true;
-                    $discountModel = null;
-                    if ($discountRow->discount_type === 'Coupon') {
-                        $discountModel = Coupon::find($discountRow->discount_id);
-                    } elseif ($discountRow->discount_type === 'Voucher') {
-                        $discountModel = VoucherCode::find($discountRow->discount_id);
-                    }
-
-                    if ($discountModel && $discountModel->minimum_amount > 0 && $subTotal < $discountModel->minimum_amount) {
-                        $isValid = false;
-                    }
-
-                    if (!$isValid) {
-                        $discountRow->delete();
-                    } elseif ($discountModel) {
-                        $value = 0;
-                        if ($discountModel->type == 'Percentage') {
-                            $value = ($discountModel->type_value / 100) * $subTotal;
-                            $value = ceil($value);
-                            $value = -$value;
-                        } else {
-                            $value = $discountModel->type_value;
-                            if ($value > $subTotal) {
-                                $value = $subTotal;
-                            }
-                            $value = -$value;
-                        }
-                    $discountRow->value = $value;
-                        $discountRow->save();
-                    }
-                }
-
-                // Re-validate Membership Discount
+                // Re-validate Membership Discount first so coupon capping reflects the real remaining total
                 $membershipDiscountRow = $this->order->order_total_orders()
                     ->where('name', 'like', 'Membership Discount%')
                     ->first();
@@ -194,6 +156,54 @@ class EditOrderProduct extends Component
                     }
                 }
 
+                // Re-validate discounts based on new subtotal
+                // Note: OrderBased coupons/vouchers validate against historical spend, NOT the current order subtotal.
+                $discounts = $this->order->order_total_orders()
+                    ->whereNotNull('discount_id')
+                    ->get();
+
+                $nonDiscountTotal = (float) $this->order->order_total_orders()
+                    ->whereNull('discount_id')
+                    ->sum('value');
+                $remainingTotal = max(0.0, $nonDiscountTotal);
+
+                foreach ($discounts as $discountRow) {
+                    $isValid = true;
+                    $discountModel = null;
+                    if ($discountRow->discount_type === 'Coupon') {
+                        $discountModel = Coupon::find($discountRow->discount_id);
+                    } elseif ($discountRow->discount_type === 'Voucher') {
+                        $discountModel = VoucherCode::find($discountRow->discount_id);
+                    }
+
+                    if (
+                        $discountModel
+                        && $discountModel->coupon_type !== 'OrderBased'
+                        && $discountModel->minimum_amount > 0
+                        && $subTotal < $discountModel->minimum_amount
+                    ) {
+                        $isValid = false;
+                    }
+
+                    if (!$isValid) {
+                        $discountRow->delete();
+                    } elseif ($discountModel) {
+                        if ($discountModel->type == 'Percentage') {
+                            $deduction = ceil(($discountModel->type_value / 100) * $subTotal);
+                        } else {
+                            $deduction = (float) $discountModel->type_value;
+                        }
+
+                        if ($deduction > $remainingTotal) {
+                            $deduction = $remainingTotal;
+                        }
+
+                        $remainingTotal = max(0.0, $remainingTotal - $deduction);
+                        $discountRow->value = -$deduction;
+                        $discountRow->save();
+                    }
+                }
+
                 // Refresh order total orders to ensure sums are correct
                 $this->order = $this->order->refresh();
 
@@ -203,7 +213,7 @@ class EditOrderProduct extends Component
                     //coming right back for you
                 }
 
-                $total = $this->order->order_total_orders()->sum('value');
+                $total = max(0.0, (float) $this->order->order_total_orders()->sum('value'));
 
                 $this->order->status_id = status("Submitted");
                 $this->order->total = $total;
