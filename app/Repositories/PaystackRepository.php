@@ -18,8 +18,13 @@ class PaystackRepository
      */
     public final function confirmPayment(PaymentMethod $paymentMethod, ?array $data) : array
     {
+        $reference = $data['reference'] ?? null;
+        if (empty($reference)) {
+            return ['status' => false, 'message' => 'Payment reference is required.'];
+        }
+
         $settings = $paymentMethod->template_settings_value;
-        $confirm = $this->validatePayStackPayment($data['reference'], $settings['sec_key']);
+        $confirm = $this->validatePayStackPayment($reference, $settings['sec_key']);
 
         return $confirm;
     }
@@ -76,6 +81,13 @@ class PaystackRepository
      */
     public final function calculateCharges(int|float $total) : array
     {
+        if ($total <= 0) {
+            return [
+                'name' => 'PayStack Local Transaction Charge',
+                'amount' => 0,
+            ];
+        }
+
         $percent = 1.5;
         $charges = ($percent/100) * $total;
         if($total > 2500){

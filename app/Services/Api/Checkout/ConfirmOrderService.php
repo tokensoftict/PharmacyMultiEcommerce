@@ -129,15 +129,22 @@ class ConfirmOrderService
         //lets check if user has a coupon in its profile already applied
         if(!empty($this->checkoutUser->coupon_data) and $this->checkoutUser->coupon_data != "{}") {
             $coupon = $this->checkoutUser->coupon_data;
-            $this->totalToPay = $this->totalToPay + ($coupon['amount'] ?? 0); // remove the coupon amount from the total to pay
+            $couponAmount = (float) ($coupon['amount'] ?? 0);
+            if ($couponAmount < 0 && ($this->totalToPay + $couponAmount) < 0) {
+                $couponAmount = -max(0.0, (float) $this->totalToPay);
+                $coupon['amount'] = $couponAmount;
+                $coupon['amount_formatted'] = money($couponAmount);
+            }
+            $this->totalToPay = max(0.0, $this->totalToPay + $couponAmount);
             unset($coupon['id']); // remove the id because i dont want the mobile app to make this a check box
             $coupon['hasCoupon'] = true;
             $this->paymentAnalysisList[] = $coupon;
         }
 
+        $this->totalToPay = max(0.0, (float) $this->totalToPay);
 
-        //calculate the PayStack charges
-        if($this->checkoutUser->getCheckoutPaymentMethod()) {
+        //calculate the PayStack charges (only when customer has an amount to pay)
+        if($this->totalToPay > 0 && $this->checkoutUser->getCheckoutPaymentMethod()) {
             $paymentCharges = $this->checkoutUser->calculatePayStackCharges($this->totalToPay);
             if($paymentCharges['status']) {
                 $this->appendPaymentAnalysis( $paymentCharges);

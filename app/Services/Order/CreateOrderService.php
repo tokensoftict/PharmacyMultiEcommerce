@@ -78,7 +78,7 @@ class CreateOrderService
             if (isset($total['status']) && $total['status'] === FALSE) {
                 throw new \Exception($total['message']);
             }
-            $attributes['total'] = $total;
+            $attributes['total'] = max(0.0, (float) $total);
         }
 
 

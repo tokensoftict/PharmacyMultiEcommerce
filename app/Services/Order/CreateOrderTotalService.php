@@ -86,28 +86,37 @@ class CreateOrderTotalService
         }
 
 
-        $paymentGateWayCharges = $this->checkOutUser->calculatePayStackCharges($this->total);
-        if($paymentGateWayCharges['status'] === true) {
-            $items = $paymentGateWayCharges['items'] ?? [];
-            foreach ($items as $orderTotal) {
-                if($orderTotal['autoCheck']) {
-                    $orderTotalOrder[] = new OrderTotalOrder(
-                        $this->formatOrderTotal($orderTotal),
-                    );
-                }
-            }
-        }
-
-        // Include any applied coupons in the order totals
+        // Include any applied coupons in the order totals (capped so total never drops below 0)
         if(!empty($this->checkOutUser->coupon_data) and $this->checkOutUser->coupon_data != "{}") {
             $coupon = $this->checkOutUser->coupon_data;
             if (isset($coupon['id'])) {
                 unset($coupon['id']);
             }
+            $couponAmount = (float) ($coupon['amount'] ?? $coupon['value'] ?? 0);
+            if ($couponAmount < 0 && ($this->total + $couponAmount) < 0) {
+                $couponAmount = -max(0.0, (float) $this->total);
+                $coupon['amount'] = $couponAmount;
+            }
             $coupon['order_total_id'] = null;
             $orderTotalOrder[] = new OrderTotalOrder(
                 $this->formatOrderTotal($coupon),
             );
+        }
+
+        $this->total = max(0.0, (float) $this->total);
+
+        if ($this->total > 0) {
+            $paymentGateWayCharges = $this->checkOutUser->calculatePayStackCharges($this->total);
+            if($paymentGateWayCharges['status'] === true) {
+                $items = $paymentGateWayCharges['items'] ?? [];
+                foreach ($items as $orderTotal) {
+                    if($orderTotal['autoCheck']) {
+                        $orderTotalOrder[] = new OrderTotalOrder(
+                            $this->formatOrderTotal($orderTotal),
+                        );
+                    }
+                }
+            }
         }
 
 

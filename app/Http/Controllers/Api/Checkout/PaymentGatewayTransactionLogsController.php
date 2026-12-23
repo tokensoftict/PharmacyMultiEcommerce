@@ -35,6 +35,10 @@ class PaymentGatewayTransactionLogsController extends ApiController
         }
 
         $totalOrderToPay = $this->confirmOrderService->confirmOrderReturnTotal();
+        if (is_array($totalOrderToPay)) {
+            return $this->sendErrorResponse($totalOrderToPay['message'], ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $totalOrderToPay = max(0.0, (float) $totalOrderToPay);
         $transactionLog = app(TransactionLogService::class);
 
         $log = $transactionLog->create([

@@ -47,13 +47,17 @@ class ConfirmPaymentController extends ApiController
             return $this->sendErrorResponse($totalOrderToPay['message'], ResponseAlias::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $paymentMethod = PaymentMethod::findorfail($checkoutUser->getCheckoutPaymentMethod());
-        $paymentRepository = 'App\\Repositories\\'.ucwords(strtolower($paymentMethod->code)).'Repository';
-        $paymentRepository = new $paymentRepository();
+        $totalOrderToPay = max(0.0, (float) $totalOrderToPay);
 
-        $confirmPayment = $paymentRepository->confirmPayment($paymentMethod, $request->all());
-        if($confirmPayment['status'] === false) {
-            return $this->sendErrorResponse($confirmPayment['message'], ResponseAlias::HTTP_BAD_REQUEST);
+        if ($totalOrderToPay > 0) {
+            $paymentMethod = PaymentMethod::findorfail($checkoutUser->getCheckoutPaymentMethod());
+            $paymentRepository = 'App\\Repositories\\'.ucwords(strtolower($paymentMethod->code)).'Repository';
+            $paymentRepository = new $paymentRepository();
+
+            $confirmPayment = $paymentRepository->confirmPayment($paymentMethod, $request->all());
+            if($confirmPayment['status'] === false) {
+                return $this->sendErrorResponse($confirmPayment['message'], ResponseAlias::HTTP_BAD_REQUEST);
+            }
         }
 
         //payment was found to be successful, lets create order
