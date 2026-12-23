@@ -23,6 +23,7 @@ class ShowOrder extends Component
     public function rePackOrder()
     {
         DB::transaction(function () {
+            $this->order->order_products()->update(['error' => null]);
             $this->order->status_id = status('Submitted');
             $this->order->save();
             (new CreateOrderService())->processOrder($this->order);
