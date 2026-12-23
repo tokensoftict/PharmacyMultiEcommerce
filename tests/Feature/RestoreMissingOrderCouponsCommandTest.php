@@ -17,6 +17,7 @@ class RestoreMissingOrderCouponsCommandTest extends TestCase
         config(['cache.default' => 'array']);
         Cache::flush();
 
+        Schema::dropIfExists('coupon_usage_histories');
         Schema::dropIfExists('order_total_orders');
         Schema::dropIfExists('order_products');
         Schema::dropIfExists('orders');
@@ -51,11 +52,25 @@ class RestoreMissingOrderCouponsCommandTest extends TestCase
         Schema::create('orders', function (Blueprint $table) {
             $table->id();
             $table->string('order_id')->nullable();
+            $table->unsignedBigInteger('app_id')->nullable();
+            $table->string('customer_type')->nullable();
+            $table->unsignedBigInteger('customer_id')->nullable();
             $table->date('order_date')->nullable();
             $table->unsignedBigInteger('status_id')->default(1);
             $table->decimal('total', 15, 2)->default(0);
             $table->json('coupon_information')->nullable();
             $table->json('voucher_information')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('coupon_usage_histories', function (Blueprint $table) {
+            $table->id();
+            $table->string('code');
+            $table->timestamp('use_date')->nullable();
+            $table->unsignedBigInteger('coupon_id');
+            $table->unsignedBigInteger('app_id')->nullable();
+            $table->string('user_type_type');
+            $table->unsignedBigInteger('user_type_id');
             $table->timestamps();
         });
 
@@ -81,6 +96,7 @@ class RestoreMissingOrderCouponsCommandTest extends TestCase
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('coupon_usage_histories');
         Schema::dropIfExists('order_total_orders');
         Schema::dropIfExists('order_products');
         Schema::dropIfExists('orders');
@@ -149,5 +165,58 @@ class RestoreMissingOrderCouponsCommandTest extends TestCase
         // Order 2 untouched (outside date window)
         $this->assertSame(15000.0, (float) DB::table('orders')->where('id', 2)->value('total'));
         $this->assertNull(DB::table('order_total_orders')->where('order_id', 2)->where('discount_id', 10)->first());
+    }
+
+    public function test_restores_coupon_from_usage_history_when_order_coupon_information_is_null(): void
+    {
+        DB::table('coupons')->insert([
+            'id' => 10,
+            'name' => 'CHRISTMAS PROMO',
+            'code' => 'GDCXMAS',
+            'coupon_type' => 'OrderBased',
+            'type' => 'Fixed',
+            'type_value' => 10000,
+            'minimum_amount' => 200000,
+        ]);
+
+        $placedAt = '2026-12-22 10:00:00';
+
+        // Order 3: coupon_information is NULL, but CouponUsageHistory exists from the same checkout
+        DB::table('orders')->insert([
+            'id' => 3,
+            'order_id' => 'ORD-3',
+            'app_id' => 5,
+            'customer_type' => 'App\\Models\\WholesalesUser',
+            'customer_id' => 42,
+            'order_date' => '2026-12-22',
+            'status_id' => 1,
+            'total' => 25000,
+            'coupon_information' => null,
+            'voucher_information' => null,
+            'created_at' => $placedAt,
+            'updated_at' => $placedAt,
+        ]);
+        DB::table('order_products')->insert(['order_id' => 3, 'quantity' => 5, 'price' => 5000]);
+        DB::table('order_total_orders')->insert(['order_id' => 3, 'name' => 'Sub Total', 'value' => 25000]);
+
+        DB::table('coupon_usage_histories')->insert([
+            'code' => 'GDCXMAS',
+            'use_date' => $placedAt,
+            'coupon_id' => 10,
+            'app_id' => 5,
+            'user_type_type' => 'App\\Models\\WholesalesUser',
+            'user_type_id' => 42,
+            'created_at' => $placedAt,
+            'updated_at' => $placedAt,
+        ]);
+
+        $this->artisan('orders:restore-missing-coupons --from=2026-12-20 --to=2026-12-23')
+            ->assertExitCode(0);
+
+        $this->assertSame(15000.0, (float) DB::table('orders')->where('id', 3)->value('total'));
+        $restoredRow = DB::table('order_total_orders')->where('order_id', 3)->where('discount_id', 10)->first();
+        $this->assertNotNull($restoredRow);
+        $this->assertSame(-10000.0, (float) $restoredRow->value);
+        $this->assertNotNull(DB::table('orders')->where('id', 3)->value('coupon_information'));
     }
 }

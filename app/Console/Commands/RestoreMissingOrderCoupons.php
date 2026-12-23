@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Coupon;
+use App\Models\CouponUsageHistory;
 use App\Models\Order;
 use App\Models\OrderTotalOrder;
 use App\Models\VoucherCode;
@@ -52,21 +53,6 @@ class RestoreMissingOrderCoupons extends Command
 
         $query = Order::query()
             ->with(['order_products', 'order_total_orders', 'status'])
-            ->where(function ($q) {
-                $q->where(function ($cq) {
-                    $cq->whereNotNull('coupon_information')
-                        ->where('coupon_information', '!=', '')
-                        ->where('coupon_information', '!=', 'null')
-                        ->where('coupon_information', '!=', '{}')
-                        ->where('coupon_information', '!=', '[]');
-                })->orWhere(function ($vq) {
-                    $vq->whereNotNull('voucher_information')
-                        ->where('voucher_information', '!=', '')
-                        ->where('voucher_information', '!=', 'null')
-                        ->where('voucher_information', '!=', '{}')
-                        ->where('voucher_information', '!=', '[]');
-                });
-            })
             ->whereDoesntHave('order_total_orders', function ($q) {
                 $q->whereNotNull('discount_id');
             });
@@ -103,28 +89,7 @@ class RestoreMissingOrderCoupons extends Command
         $kafkaSyncedCount = 0;
 
         foreach ($orders as $order) {
-            $isVoucher = empty($order->coupon_information) && !empty($order->voucher_information);
-            $discountType = $isVoucher ? 'Voucher' : 'Coupon';
-            $info = $isVoucher ? $order->voucher_information : $order->coupon_information;
-
-            if (is_string($info)) {
-                $info = json_decode($info, true);
-            }
-
-            if (!is_array($info) || empty($info)) {
-                $skippedCount++;
-                continue;
-            }
-
-            $discountId = $info['discount_id'] ?? $info['id'] ?? null;
-            if (!$discountId) {
-                $skippedCount++;
-                continue;
-            }
-
-            $discountModel = $discountType === 'Voucher'
-                ? VoucherCode::find($discountId)
-                : Coupon::find($discountId);
+            [$discountModel, $discountType, $info, $source] = $this->resolveLostDiscount($order);
 
             if (!$discountModel) {
                 $skippedCount++;
@@ -168,6 +133,7 @@ class RestoreMissingOrderCoupons extends Command
                 $order->order_date ? Carbon::parse($order->order_date)->toDateString() : optional($order->created_at)->toDateString(),
                 $order->status->name ?? $order->status_id,
                 $discountModel->code,
+                $source,
                 money($subTotal),
                 money((float) $order->total),
                 money(-$deduction),
@@ -175,7 +141,7 @@ class RestoreMissingOrderCoupons extends Command
             ];
 
             if (!$dryRun) {
-                DB::transaction(function () use ($order, $rowName, $deduction, $discountModel, $discountType, $newTotal) {
+                DB::transaction(function () use ($order, $rowName, $deduction, $discountModel, $discountType, $newTotal, $source) {
                     OrderTotalOrder::create([
                         'order_id' => $order->id,
                         'order_total_id' => null,
@@ -184,6 +150,18 @@ class RestoreMissingOrderCoupons extends Command
                         'discount_id' => $discountModel->id,
                         'discount_type' => $discountType,
                     ]);
+
+                    if ($source === 'usage_history' && empty($order->coupon_information)) {
+                        $order->coupon_information = [
+                            'name' => $rowName,
+                            'id' => $discountModel->id,
+                            'amount' => -$deduction,
+                            'amount_formatted' => money(-$deduction),
+                            'type' => 'Discount',
+                            'discount_id' => $discountModel->id,
+                            'discount_type' => 'Coupon',
+                        ];
+                    }
 
                     $order->total = $newTotal;
                     $order->save();
@@ -200,7 +178,7 @@ class RestoreMissingOrderCoupons extends Command
 
         if (!empty($rows)) {
             $this->table(
-                ['ID', 'Order #', 'Date', 'Status', 'Code', 'SubTotal', 'Old Total', 'Restored Discount', 'New Total'],
+                ['ID', 'Order #', 'Date', 'Status', 'Code', 'Source', 'SubTotal', 'Old Total', 'Restored Discount', 'New Total'],
                 $rows
             );
         }
@@ -209,5 +187,61 @@ class RestoreMissingOrderCoupons extends Command
         $this->info("[{$mode}] Matched: {$restoredCount}, Skipped: {$skippedCount}, Kafka synced: {$kafkaSyncedCount}");
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * Resolve the lost coupon/voucher from either:
+     *  1. orders.coupon_information / orders.voucher_information
+     *  2. coupon_usage_histories matched by customer + app_id within ±120s of order.created_at
+     *
+     * @return array{0: Coupon|VoucherCode|null, 1: string, 2: array, 3: string}
+     */
+    private function resolveLostDiscount(Order $order): array
+    {
+        $isVoucher = empty($order->coupon_information) && !empty($order->voucher_information);
+        $info = $isVoucher ? $order->voucher_information : $order->coupon_information;
+
+        if (is_string($info)) {
+            $info = json_decode($info, true);
+        }
+
+        if (is_array($info) && !empty($info)) {
+            $discountType = $isVoucher ? 'Voucher' : 'Coupon';
+            $discountId = $info['discount_id'] ?? $info['id'] ?? null;
+            if ($discountId) {
+                $model = $discountType === 'Voucher'
+                    ? VoucherCode::find($discountId)
+                    : Coupon::find($discountId);
+                if ($model) {
+                    return [$model, $discountType, $info, 'order_column'];
+                }
+            }
+        }
+
+        // Fallback: match CouponUsageHistory created alongside the order
+        if ($order->customer_id && $order->customer_type && $order->created_at) {
+            $windowStart = $order->created_at->copy()->subSeconds(120);
+            $windowEnd = $order->created_at->copy()->addSeconds(120);
+
+            $usage = CouponUsageHistory::query()
+                ->where('user_type_id', $order->customer_id)
+                ->where('user_type_type', $order->customer_type)
+                ->when($order->app_id, fn ($q) => $q->where('app_id', $order->app_id))
+                ->where(function ($q) use ($windowStart, $windowEnd) {
+                    $q->whereBetween('use_date', [$windowStart, $windowEnd])
+                        ->orWhereBetween('created_at', [$windowStart, $windowEnd]);
+                })
+                ->orderByDesc('id')
+                ->first();
+
+            if ($usage && $usage->coupon_id) {
+                $coupon = Coupon::find($usage->coupon_id);
+                if ($coupon) {
+                    return [$coupon, 'Coupon', [], 'usage_history'];
+                }
+            }
+        }
+
+        return [null, '', [], ''];
     }
 }
