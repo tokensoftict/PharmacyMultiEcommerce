@@ -42,6 +42,8 @@ class CampaignInteractionController extends ApiController
             $request->input('metadata', []),
         );
 
+        CampaignsController::bumpUserCache((int) $request->user()->id);
+
         return $this->sendSuccessMessageResponse('Interaction recorded');
     }
 }
