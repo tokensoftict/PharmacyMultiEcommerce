@@ -24,7 +24,10 @@ use App\Models\Old\RetailCustomer;
 use App\Models\Old\User;
 use Illuminate\Notifications\Events\NotificationFailed;
 use Illuminate\Notifications\Events\NotificationSent;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Livewire;
@@ -90,6 +93,8 @@ class AppServiceProvider extends ServiceProvider
             DetectApplicationEnvironment::class
         ]);
 
+        $this->configureRateLimiting();
+
         \Event::listen(
             NotificationFailed::class ,
             PushNotificationFailedListener::class
@@ -111,5 +116,82 @@ class AppServiceProvider extends ServiceProvider
             OpayWebhookReceived::class,
             ForwardOpayWebhookToKafkaListener::class
         );
+    }
+
+    /**
+     * Configure tiered rate limiters to protect all API endpoints.
+     */
+    protected function configureRateLimiting(): void
+    {
+        $clientIp = static function (Request $request): string {
+            return (string) ($request->header('CF-Connecting-IP') ?: $request->ip());
+        };
+
+        $userOrIpKey = static function (Request $request) use ($clientIp): string {
+            return $request->user()?->id
+                ? 'user:' . $request->user()->id
+                : 'ip:' . $clientIp($request);
+        };
+
+        // General API traffic (exempts OPay webhooks and internal Push domain)
+        RateLimiter::for('api', function (Request $request) use ($clientIp, $userOrIpKey) {
+            $pushDomains = array_filter((array) config('app.PUSH_DOMAIN', []));
+            if ($request->is('api/opay/webhook') || in_array($request->getHost(), $pushDomains, true)) {
+                return Limit::none();
+            }
+
+            return $request->user()
+                ? Limit::perMinute(120)->by($userOrIpKey($request))
+                : Limit::perMinute(60)->by('ip:' . $clientIp($request));
+        });
+
+        // Authentication & credential verification endpoints
+        RateLimiter::for('auth', function (Request $request) use ($clientIp) {
+            $ip = $clientIp($request);
+            $identifier = strtolower(trim((string) (
+                $request->input('phone')
+                ?? $request->input('email')
+                ?? $request->input('username')
+                ?? ''
+            )));
+
+            $limits = [Limit::perMinute(20)->by('auth-ip:' . $ip)];
+
+            if ($identifier !== '') {
+                $limits[] = Limit::perMinute(10)->by('auth-id:' . $ip . '|' . $identifier);
+            }
+
+            return $limits;
+        });
+
+        // OTP / SMS / email-sending endpoints (prevents SMS/email bombing)
+        RateLimiter::for('otp', function (Request $request) use ($clientIp) {
+            $ip = $clientIp($request);
+            $identifier = strtolower(trim((string) (
+                $request->input('phone')
+                ?? $request->input('email')
+                ?? $request->user()?->phone
+                ?? $request->user()?->email
+                ?? ''
+            )));
+
+            $limits = [Limit::perMinute(5)->by('otp-ip:' . $ip)];
+
+            if ($identifier !== '') {
+                $limits[] = Limit::perMinute(3)->by('otp-target:' . $identifier);
+            }
+
+            return $limits;
+        });
+
+        // Checkout mutations, coupon brute-force, order confirmation & feedback
+        RateLimiter::for('checkout-write', function (Request $request) use ($userOrIpKey) {
+            return Limit::perMinute(15)->by('checkout:' . $userOrIpKey($request));
+        });
+
+        // Expensive product search & barcode scan endpoints
+        RateLimiter::for('search', function (Request $request) use ($userOrIpKey) {
+            return Limit::perMinute(30)->by('search:' . $userOrIpKey($request));
+        });
     }
 }

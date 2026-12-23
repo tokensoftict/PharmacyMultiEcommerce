@@ -8,7 +8,7 @@ Route::get('/user', function (Request $request) {
     return $request->user();
 })->middleware('auth:sanctum');
 
-Route::post('/feedback', [FeedbackController::class, 'store']);
+Route::post('/feedback', [FeedbackController::class, 'store'])->middleware('throttle:checkout-write');
 Route::get('/staffs', \App\Http\Controllers\Api\General\StaffController::class);
 
 // Public, backend-controlled seasonal / festive configuration (Christmas, New Year, ...)

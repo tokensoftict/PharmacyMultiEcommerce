@@ -6,12 +6,14 @@ use App\Traits\ApiResponser;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response as ResponseAlias;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 class PsgdcExceptionsHandler
 {
@@ -38,6 +40,13 @@ class PsgdcExceptionsHandler
                 /* This error handle if there is an issue with CRM Database Interaction or maybe CRM Database is offline */
                 /* invalid method */
                 MethodNotAllowedHttpException::class => (new self())->errorResponse($e->getMessage(), ResponseAlias::HTTP_INTERNAL_SERVER_ERROR),
+                /* Rate limit exceeded */
+                ThrottleRequestsException::class,
+                TooManyRequestsHttpException::class => response()->json([
+                    'status' => false,
+                    'error' => 'Too many requests. Please slow down and try again later.',
+                    'code' => ResponseAlias::HTTP_TOO_MANY_REQUESTS,
+                ], ResponseAlias::HTTP_TOO_MANY_REQUESTS, $e->getHeaders()),
                 /* Unknown error, we can report the error to slack or log it */
                 default => self::reportError($e)
             };

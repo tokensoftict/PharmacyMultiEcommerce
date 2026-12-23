@@ -4,8 +4,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix("stock")->namespace("Stock")->group(function () {
     Route::get("{stock}/show", ["as" => "stock.show", "uses" => "StockController"]);
-    Route::get("scan/{code}", ["as" => "stock.scan", "uses" => "ScanController@scan"]);
-    Route::get("search", ["as" => "stock.search", "uses" => "SearchStockController"]);
+    Route::get("scan/{code}", ["as" => "stock.scan", "uses" => "ScanController@scan"])->middleware('throttle:search');
+    Route::get("search", ["as" => "stock.search", "uses" => "SearchStockController"])->middleware('throttle:search');
 });
 
 Route::prefix("pop-ups")->namespace("Popup")->group(function () {
@@ -86,15 +86,15 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post("save_delivery_address_id", ["as" => "checkout.save_delivery_address_id", "uses" => "SaveDeliveryAddressController"]);
         Route::get('calculate_shopping_cart', ["as" => "checkout.calculate_shopping_cart", "uses" => "CalculateShoppingCartTotalController"]);
 
-        Route::post("apply_coupon", ["as" => "checkout.apply_coupon", "uses" => "ApplyCouponCodeController"]);
+        Route::post("apply_coupon", ["as" => "checkout.apply_coupon", "uses" => "ApplyCouponCodeController"])->middleware('throttle:checkout-write');
         Route::get("remove_coupon", ["as" => "checkout.remove_coupon", "uses" => "RemoveCouponCodeController"]);
 
         Route::post("remove_order_total", ["as" => "checkout.remove_order_total", "uses" => "RemoveOrderTotalController"]);
 
-        Route::get("create_transaction_log", ["as" => "checkout.create_transaction_log", "uses" => "PaymentGatewayTransactionLogsController"]);
+        Route::get("create_transaction_log", ["as" => "checkout.create_transaction_log", "uses" => "PaymentGatewayTransactionLogsController"])->middleware('throttle:checkout-write');
 
-        Route::get("confirm_order", ["as" => "checkout.confirm_order", "uses" => "ConfirmOrderController"]);
-        Route::get("confirm_payment", ["as" => "checkout.confirm_payment", "uses" => "ConfirmPaymentController"]);
+        Route::get("confirm_order", ["as" => "checkout.confirm_order", "uses" => "ConfirmOrderController"])->middleware('throttle:checkout-write');
+        Route::get("confirm_payment", ["as" => "checkout.confirm_payment", "uses" => "ConfirmPaymentController"])->middleware('throttle:checkout-write');
 
         Route::get("door_step_delivery_analysis", ["as" => "checkout.door_step_delivery_analysis", "uses" => "CalculateDoorStepDeliveryCalculation"]);
     });
