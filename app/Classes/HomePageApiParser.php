@@ -110,23 +110,23 @@ class HomePageApiParser
     public static function getDecemberPromo(int $limit = 15): AnonymousResourceCollection
     {
         $table = ApplicationEnvironment::$stock_model_string;
-        $ids = array_values(array_unique(array_map('intval', DecemberPromoStocks::localIdsForCurrentApp())));
+        $entries = array_slice(DecemberPromoStocks::orderedInStockEntries(), 0, $limit);
 
-        if (empty($ids)) {
+        if (empty($entries)) {
             return StockListResource::collection(collect());
         }
 
-        return StockListResource::collection(
-            Stock::query()
-                ->with([$table])
-                ->join($table, "{$table}.stock_id", '=', 'stocks.id')
-                ->whereIn('stocks.local_stock_id', $ids)
-                ->where("{$table}.quantity", '>', 0)
-                ->orderByRaw('FIELD(stocks.local_stock_id, ' . implode(',', $ids) . ')')
-                ->limit($limit)
-                ->select('stocks.*')
-                ->get()
-        );
+        $stockIds = array_column($entries, 'stock_id');
+        $orderMap = array_flip($stockIds);
+
+        $stocks = Stock::query()
+            ->with([$table])
+            ->whereIn('id', $stockIds)
+            ->get()
+            ->sortBy(fn ($stock) => $orderMap[$stock->id] ?? PHP_INT_MAX)
+            ->values();
+
+        return StockListResource::collection($stocks);
     }
 
     /**

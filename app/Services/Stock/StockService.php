@@ -122,19 +122,56 @@ class StockService
 
     public final function getDecemberPromo(?string $search = null, ?string $sort = null): LengthAwarePaginator
     {
+        $entries = DecemberPromoStocks::orderedInStockEntries();
+        $perPage = (int) config('app.PAGINATE_NUMBER', 15);
+        $page = max(1, (int) request()->input('page', 1));
+
+        // Fast path: no search/sort -> slice cached ordered PKs directly (zero JOIN, zero FIELD(), zero COUNT(*))
+        if (empty($search) && empty($sort)) {
+            $total = count($entries);
+            $pageEntries = array_slice($entries, ($page - 1) * $perPage, $perPage);
+            $priceIds = array_column($pageEntries, 'price_id');
+
+            if (empty($priceIds)) {
+                return new \Illuminate\Pagination\LengthAwarePaginator([], $total, $perPage, $page, [
+                    'path' => request()->url(),
+                    'query' => request()->query(),
+                ]);
+            }
+
+            $orderMap = array_flip($priceIds);
+            $items = ApplicationEnvironment::$stock_model::query()
+                ->with('stock')
+                ->whereIn('id', $priceIds)
+                ->get()
+                ->sortBy(fn ($item) => $orderMap[$item->id] ?? PHP_INT_MAX)
+                ->values();
+
+            return new \Illuminate\Pagination\LengthAwarePaginator($items, $total, $perPage, $page, [
+                'path' => request()->url(),
+                'query' => request()->query(),
+            ]);
+        }
+
+        // Filtered/sorted path: scope by cached price PKs (no 500-ID local_stock_id scan or FIELD() filesort)
         $priceTable = ApplicationEnvironment::$stock_model_string;
-        $ids = array_values(array_unique(array_map('intval', DecemberPromoStocks::localIdsForCurrentApp())));
+        $priceIds = array_column($entries, 'price_id');
+
+        if (empty($priceIds)) {
+            return new \Illuminate\Pagination\LengthAwarePaginator([], 0, $perPage, $page, [
+                'path' => request()->url(),
+                'query' => request()->query(),
+            ]);
+        }
 
         return ApplicationEnvironment::$stock_model::query()
             ->with('stock')
             ->join('stocks', 'stocks.id', '=', "{$priceTable}.stock_id")
-            ->where("{$priceTable}.quantity", '>', 0)
-            ->whereIn('stocks.local_stock_id', $ids)
+            ->whereIn("{$priceTable}.id", $priceIds)
             ->when($search, fn($q) => $this->applySearch($q, $search))
             ->when($sort, fn($q) => $this->applySort($q, $sort, 'joined'))
-            ->when(!$sort && !empty($ids), fn($q) => $q->orderByRaw('FIELD(stocks.local_stock_id, ' . implode(',', $ids) . ')'))
             ->select("{$priceTable}.*")
-            ->paginate(config("app.PAGINATE_NUMBER"));
+            ->paginate($perPage);
     }
 
 

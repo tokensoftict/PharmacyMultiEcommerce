@@ -10,7 +10,6 @@ use App\Traits\StockModelTrait;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
-use Laravel\Scout\Searchable;
 
 /**
  * Class Stock
@@ -62,7 +61,7 @@ use Laravel\Scout\Searchable;
  */
 class Stock extends Model
 {
-    use StockModelTrait, Searchable;
+    use StockModelTrait;
 
 	protected $table = 'stocks';
 

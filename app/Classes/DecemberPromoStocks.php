@@ -2,6 +2,9 @@
 
 namespace App\Classes;
 
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
 class DecemberPromoStocks
 {
     /**
@@ -162,5 +165,51 @@ class DecemberPromoStocks
         return ApplicationEnvironment::$stock_model_string === 'supermarkets_stock_prices'
             ? self::SUPERMARKET_LOCAL_IDS
             : self::LOCAL_IDS;
+    }
+
+    /**
+     * Resolve and cache the in-stock ordered pairs [['stock_id' => ..., 'price_id' => ...], ...]
+     * sorted in PHP in the exact order of LOCAL_IDS / SUPERMARKET_LOCAL_IDS.
+     *
+     * Avoids expensive MySQL FIELD(...) filesorts and 500+ ID IN-list joins on every request.
+     *
+     * @return array<int, array{stock_id: int, price_id: int}>
+     */
+    public static function orderedInStockEntries(int $ttl = 300): array
+    {
+        $priceTable = ApplicationEnvironment::$stock_model_string;
+        $cacheKey = 'december_promo_entries:' . $priceTable;
+
+        return Cache::remember($cacheKey, $ttl, function () use ($priceTable) {
+            $localIds = array_values(array_unique(array_map('intval', self::localIdsForCurrentApp())));
+            if (empty($localIds)) {
+                return [];
+            }
+
+            $orderMap = array_flip($localIds);
+
+            $rows = DB::table('stocks')
+                ->join($priceTable, "{$priceTable}.stock_id", '=', 'stocks.id')
+                ->whereIn('stocks.local_stock_id', $localIds)
+                ->where("{$priceTable}.quantity", '>', 0)
+                ->get(['stocks.id as stock_id', 'stocks.local_stock_id', "{$priceTable}.id as price_id"]);
+
+            $entries = [];
+            foreach ($rows as $row) {
+                $pos = $orderMap[(int) $row->local_stock_id] ?? PHP_INT_MAX;
+                $entries[] = [
+                    'pos' => $pos,
+                    'stock_id' => (int) $row->stock_id,
+                    'price_id' => (int) $row->price_id,
+                ];
+            }
+
+            usort($entries, fn ($a, $b) => $a['pos'] <=> $b['pos']);
+
+            return array_map(
+                fn ($e) => ['stock_id' => $e['stock_id'], 'price_id' => $e['price_id']],
+                $entries
+            );
+        });
     }
 }
