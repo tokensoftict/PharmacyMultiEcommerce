@@ -255,8 +255,8 @@ class CreateOrderService
             $order = Order::findorfail($order);
         }
 
-        if ($order->status_id === status("Processing"))
-            return;
+//        if ($order->status_id === status("Processing"))
+//            return;
 
         $order = $this->updateOrderStatus($order, status("Processing"));
 
